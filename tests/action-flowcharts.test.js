@@ -1,0 +1,14 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const src=fs.readFileSync(__dirname+'/../js/queller-engine.js','utf8');
+const ctx={window:{}};vm.createContext(ctx);vm.runInContext(src,ctx);const E=ctx.window.QuellerEngine;
+let r=E.evaluateArmyFlow({threatAction:{status:'recommended',label:'Attack threat'},exposedAction:{status:'recommended',label:'Move exposed'}});
+assert.equal(r.reasonCode,'threat');
+r=E.evaluateArmyFlow({exposedAction:{status:'recommended'}});assert.equal(r.reasonCode,'exposed');
+r=E.evaluateArmyFlow({mobileAction:{status:'recommended'}});assert.equal(r.reasonCode,'mobile-toward-target');
+r=E.evaluateCharacterFlow({aggressiveAttackAction:{status:'recommended'}});assert.equal(r.reasonCode,'aggressive-adjacent-attack');
+r=E.evaluateCharacterFlow({witchKingAction:{status:'recommended'}});assert.equal(r.reasonCode,'witch-king-placement');
+r=E.evaluateMusterFlow({threatMusterAction:{status:'recommended'},minionAction:{status:'recommended'}});assert.equal(r.reasonCode,'threat-muster');
+r=E.evaluateMusterFlow({minionAction:{status:'recommended'}});assert.equal(r.reasonCode,'recruit-minion');
+r=E.evaluateEventFlow({playablePreferredAction:{status:'recommended'}});assert.equal(r.reasonCode,'play-preferred-card');
+r=E.evaluateEventFlow({});assert.equal(r.status,'needs-data');
+console.log('Stage 5B action flowchart tests passed');

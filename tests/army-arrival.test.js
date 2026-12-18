@@ -1,0 +1,3 @@
+const assert=require('assert');global.window={};require('../js/queller-engine.js');const v=window.QuellerEngine.validateArmyArrival;
+const army={id:'a',side:'shadow',units:{regular:4,elite:1}};const b={id:'b',side:'shadow',units:{regular:5,nazgul:4}};const base={army,movingUnits:army.units,occupants:[b]};
+assert(v(base).ok);assert(!v({...base,movingUnits:{regular:6}}).ok);assert(!v({...base,occupants:[{...b,side:'free-peoples'}]}).ok);assert(!v({...base,movedIds:['a'],priorMoves:1}).ok);assert(!v({...base,movedIds:['b'],priorMoves:1}).ok);assert(!v({...base,toSiege:'shadow'}).ok);assert(!v({...base,priorMoves:1}).ok);assert(v({...base,movingUnits:{regular:2}}).ok);console.log('Army arrival checks passed');

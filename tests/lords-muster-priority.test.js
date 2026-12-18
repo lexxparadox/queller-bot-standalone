@@ -1,0 +1,13 @@
+'use strict';
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const src=fs.readFileSync(__dirname+'/../js/queller-engine.js','utf8');
+const sandbox={window:{}};vm.createContext(sandbox);vm.runInContext(src,sandbox);const E=sandbox.window.QuellerEngine;
+let r=E.lordsMusterPriority({balrogEligible:true,gothmogEligible:true,musterAvailable:true});
+assert.equal(r.recommended,'balrog');
+r=E.lordsMusterPriority({balrogEligible:false,gothmogEligible:true,musterAvailable:true});
+assert.equal(r.recommended,'gothmog');
+r=E.lordsMusterPriority({balrogEligible:true,gothmogEligible:false,musterAvailable:false});
+assert.equal(r.recommended,null); assert.match(r.reason,/no usable Muster/i);
+r=E.lordsMusterPriority({balrogEligible:false,gothmogEligible:false,musterAvailable:true});
+assert.equal(r.recommended,null);
+console.log('Extended Queller Lords muster priority tests: PASS');

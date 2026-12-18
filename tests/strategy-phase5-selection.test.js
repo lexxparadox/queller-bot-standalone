@@ -1,0 +1,16 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const src=fs.readFileSync(__dirname+'/../js/queller-engine.js','utf8');
+const ctx={window:{}};vm.createContext(ctx);vm.runInContext(src,ctx);const E=ctx.window.QuellerEngine;
+let r=E.selectStrategyPhase5({strategy:'Military',c:{threatAction:{flowchart:'Army'},exposedAction:{flowchart:'Army'},witchKingAction:{flowchart:'Character'}}});
+assert.equal(r.reasonCode,'threat');
+r=E.selectStrategyPhase5({strategy:'Military',c:{witchKingAction:{flowchart:'Character'},musterMinionAction:{flowchart:'Muster'}}});
+assert.equal(r.reasonCode,'witch-king-placement');
+r=E.selectStrategyPhase5({strategy:'Military',c:{playableMusterStrategyAction:{flowchart:'Muster'}}});
+assert.equal(r.reasonCode,'playable-muster-strategy-card');
+r=E.selectStrategyPhase5({strategy:'Military',c:{eventAction:{flowchart:'Event'}}});
+assert.equal(r.reasonCode,'event-fallback');
+r=E.selectStrategyPhase5({strategy:'Corruption',c:{characterFellowshipAction:{flowchart:'Character'},eventFellowshipAction:{flowchart:'Event'}}});
+assert.equal(r.reasonCode,'fellowship-character-card');
+r=E.selectStrategyPhase5({strategy:'Corruption',c:{eventFellowshipAction:{flowchart:'Event'},witchKingAction:{flowchart:'Character'}}});
+assert.equal(r.reasonCode,'fellowship-character-card-event');
+console.log('Stage 5C strategy phase 5 selection tests passed');

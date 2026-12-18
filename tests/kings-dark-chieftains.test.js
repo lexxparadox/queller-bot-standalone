@@ -1,0 +1,14 @@
+'use strict';
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const src=fs.readFileSync(__dirname+'/../js/queller-engine.js','utf8');
+const sandbox={window:{}};vm.createContext(sandbox);vm.runInContext(src,sandbox);const E=sandbox.window.QuellerEngine;
+const pol={Gondor:{position:3},Rohan:{position:3},Elves:{position:0},Dwarves:{position:0},North:{position:0}};
+let armies=[{side:'shadow',region:'Near Harad',nations:['Southrons & Easterlings']},{side:'shadow',region:'Orthanc',nations:['Isengard']}];
+let r=E.kingsDarkChieftainEligibility('The Black Serpent',{politicalStatus:pol,armies,status:'not-in-play'});
+assert.equal(r.eligible,true);assert.deepEqual(Array.from(r.placements),['Near Harad']);
+r=E.kingsDarkChieftainEligibility('Ugluk',{politicalStatus:pol,armies,status:'not-in-play'});assert.equal(r.eligible,true);
+r=E.kingsDarkChieftainEligibility('The Shadow of Mirkwood',{politicalStatus:pol,armies,status:'not-in-play'});assert.equal(r.eligible,false);
+pol.Elves.position=3;armies.push({side:'shadow',region:'Dol Guldur',nations:['Sauron']});
+r=E.kingsDarkChieftainEligibility('The Shadow of Mirkwood',{politicalStatus:pol,armies,status:'not-in-play'});assert.equal(r.eligible,true);assert.deepEqual(Array.from(r.placements),['Dol Guldur']);
+r=E.kingsDarkChieftainEligibility('Ugluk',{politicalStatus:pol,armies,status:'in-play'});assert.equal(r.eligible,false);
+console.log('Extended Queller Kings Dark Chieftain legality tests: PASS');

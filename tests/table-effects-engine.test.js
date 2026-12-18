@@ -1,0 +1,27 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const ctx=vm.createContext({window:{}});
+for(const n of ['card-catalog.js','card-engine.js','table-effects.js'])vm.runInContext(fs.readFileSync(__dirname+'/../js/'+n,'utf8'),ctx);
+const E=ctx.window.CardEngine,T=ctx.window.TableEffects,O='base:character:21';
+const build=(mode='physical',expansions=[])=>{const s={turn:1,phase:'shadow-actions',strategy:'Corruption',expansions,cards:[],dice:[],characters:{Saruman:{status:'in-play'},'Witch-king':{status:'not-recorded'}},politicalStatus:{Rohan:{status:'passive',position:0}},fellowship:{location:'Lórien'}};E.initialise(s,mode,[],()=>.4);return s;};
+const put=(s,id,to='table')=>{const d=s.cardDecks,c=d.catalog.find(x=>x.id===id);assert(c);if(d.mode==='physical')E.recordPhysical(s,c);else{d.remaining[c.deck]=d.remaining[c.deck].filter(x=>x!==id);s.cards.push({...c});}if(to==='table')E.move(s,id,'table');return c;};
+const die=(id='e',symbol='Event',kind='standard')=>({id,symbol,kind,used:false});
+let s=build('physical',['lords','warriors','kings']);
+for(const c of s.cardDecks.catalog.filter(x=>x.onTable===true)){put(s,c.id);assert(T.entries[c.id],c.id+' missing lifecycle');assert(T.assess(s,c).summary);}
+assert(E.verify(s));
+assert.equal(T.attention(s).length,0);
+s.characters.Saruman.status='removed';assert.equal(T.attention(s).length,2);
+let a=T.open(s,O,'expiry');assert(T.confirmEffect(s,a));assert(!T.confirmEffect(s,a));assert(s.cardDecks.discarded.includes(O));assert(E.verify(s));
+s.characters['Witch-king'].status='removed';assert(T.attention(s).some(c=>c.id==='lords:character:28'));
+s.fellowship.location='Minas Tirith';assert(!T.assess(s,s.cardDecks.table.find(c=>c.id==='base:character:15')).expiryDue);
+a=T.open(s,'base:character:16','trigger');assert(T.confirmEffect(s,a));assert(!T.confirmEffect(s,a));assert(s.cardDecks.discarded.includes('base:character:16'));
+a=T.open(s,'lords:character:26','trigger');assert(T.confirmEffect(s,a));assert(!T.open(s,'lords:character:26','trigger'));s.turn++;assert(T.open(s,'lords:character:26','trigger'));
+a=T.open(s,'lords:character:25','trigger');assert(!T.confirmEffect(s,a));assert(!T.confirmEffect(s,a,'keep'));put(s,'base:character:2','hand');a=T.open(s,'lords:character:25','trigger');assert(T.confirmEffect(s,a,'hand:base:character:2'));assert(s.cardDecks.discarded.includes('base:character:2'));assert(s.cardDecks.table.some(c=>c.id==='lords:character:25'));
+s=build('virtual');put(s,O);const event=put(s,'base:character:2','hand');E.move(s,event.id,'discard');assert(T.eventPlayed(s,die(),event,true));assert(!T.pending(s));assert.equal(s.cards.length,1);assert(E.verify(s));assert(!T.eventPlayed(s,die(),event,true));assert.equal(s.cards.length,1);assert(!T.eventPlayed(s,die('other','Character'),event,true));
+s=build('physical');put(s,O);const e=put(s,'base:character:2','hand');E.move(s,e.id,'discard');assert(T.eventPlayed(s,die(),e,true));assert.equal(T.pending(s).deck,'character');
+s=JSON.parse(JSON.stringify(s));const p=T.pending(s);const wrong=s.cardDecks.catalog.find(c=>c.deck==='strategy');assert(!T.recordBonus(s,p.origin,wrong));const c=s.cardDecks.catalog.find(c=>c.id==='base:character:3');assert(T.recordBonus(s,p.origin,c));assert(!T.recordBonus(s,p.origin,c));assert(!T.pending(s));assert(E.verify(s));assert.equal(s.cards.length,1);
+s=build('physical');put(s,O);assert(T.eventPlayed(s,die(),{deck:'character'},false));assert(T.pending(s).question);assert(T.answerBonus(s,T.pending(s).origin,false));assert(!T.pending(s));assert.equal(s.cards.length,0);
+s=build('physical');put(s,O);assert(T.eventPlayed(s,die(),{deck:'character'},true));let origin=T.pending(s).origin;assert(T.exhausted(s,origin));assert.equal(T.pending(s).deck,'strategy');assert(T.exhausted(s,origin));assert(!T.pending(s));assert.equal(s.cardDecks.tableEffectLog.at(-1).kind,'bonus-exhausted');
+s=build('physical',['lords']);put(s,O);s.characters['Witch-king']={status:'in-play',location:s.fellowship.location};assert(T.eventPlayed(s,die(),{deck:'character'},true));assert(T.pending(s).question.includes('Spear of Terror'));assert(T.answerBonus(s,T.pending(s).origin,true));assert(!T.pending(s).question);
+s=build('physical',['warriors','kings']);put(s,O);assert(T.eventPlayed(s,die('r','Event','ruler'),{deck:'faction'},true));origin=T.pending(s).origin;assert(T.exhausted(s,origin));assert(T.exhausted(s,origin));assert.equal(T.pending(s).deck,'faction');assert(!T.exhausted(s,origin));assert(T.recordBonus(s,origin,s.cardDecks.catalog.find(c=>c.deck==='faction')));assert(E.verify(s));
+console.log('Table-card lifecycle engine: known removals, optional effects, expansion IDs, duplicate prevention, Palantír draws and save/resume passed.');
