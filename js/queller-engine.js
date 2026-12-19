@@ -11,14 +11,14 @@
     const combatBonus=Math.max(0,num(input.combatBonus));
     const hitPoints=regular+(elite*2);
     const combatDice=Math.min(5,regular+elite+captains+combatBonus);
-    const knownLeadership=Math.min(5,regular+elite,namedLeadership+nazgul);
+    const knownLeadership=Math.min(5,regular+elite,namedLeadership+nazgul+leadershipPieces);
     const captainBonus=captains;
     const base=hitPoints+combatDice+knownLeadership+captainBonus;
     const topElite=Math.min(elite,5);
     const topRegular=Math.min(regular,Math.max(0,5-topElite));
     const multipliedHp=(topElite*2)+topRegular;
     const strongholdValue=Math.floor(multipliedHp*1.5)+(hitPoints-multipliedHp)+combatDice+knownLeadership+captainBonus;
-    const mobileLeadership=Math.min(5,regular+elite,Math.max(0,num(input.mobileNamedLeadership))+nazgul);
+    const mobileLeadership=Math.min(5,regular+elite,Math.max(0,num(input.mobileNamedLeadership))+nazgul+leadershipPieces);
     const mobileBase=hitPoints+combatDice+mobileLeadership+captainBonus;
     const mobileStrongholdValue=Math.floor(multipliedHp*1.5)+(hitPoints-multipliedHp)+combatDice+mobileLeadership+captainBonus;
     return {regular,elite,captains,nazgul,leadershipPieces,namedLeadership,combatBonus,hitPoints,combatDice,knownLeadership,captainBonus,base,strongholdValue,mobileLeadership,mobileBase,mobileStrongholdValue,multipliedHp};
@@ -377,6 +377,7 @@
   function evaluateCharacterFlow(c={}){
     const steps=[
       ['aggressive-adjacent-attack',c.aggressiveAttackAction],
+      ['mobile-led-movement',c.ledMoveAction],
       ['witch-king-placement',c.witchKingAction],
       ['nazgul-fellowship',c.nazgulFellowshipAction],
       ['nazgul-mobile-army',c.nazgulMobileAction],

@@ -68,9 +68,9 @@ function spearEligible(s,die,c){
  const wk=s.characters?.['Witch-king'];
  return !!(s.expansions.includes('lords')&&wk?.variant==='chief'&&wk.status==='in-play'&&wk.location&&wk.location===s.fellowship?.location&&c?.deck==='character'&&die&&!die.used&&engine().canDraw(s,'character'));
 }
-function eventPlayed(s,die,c,alreadyInPlay){
+function eventPlayed(s,die,c,alreadyInPlay,skipSpear=false){
  const d=data(s);if(!d||!die||!c||die.used)return false;
- if(spearEligible(s,die,c)){
+ if(!skipSpear&&spearEligible(s,die,c)){
   const origin=s.turn+':'+die.id;if(pending(s)||log(s).some(x=>x.origin===origin))return false;
   d.tablePending={origin,deck:'character',question:null,source:SPEAR};d.pendingEffect={origin,cardId:c.id,name:c.name};if(d.mode==='virtual')performVirtual(s);return true;
  }

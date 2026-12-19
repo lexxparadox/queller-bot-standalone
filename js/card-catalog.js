@@ -48,8 +48,8 @@ const faRows=[
  [6,'Wild Hillmen','muster',dun,'muster',false],[7,'Wild Hillmen','muster',dun,'muster',false],
  [8,'Death to the Forgoil','army',dun,'attack',false],[9,'Death to the Forgoil','army',dun,'attack',false],
  [10,'Armed by Saruman','character',dun,'other',true],
- [11,'The Craft of Shelob','character',spi,'other',null],[12,'Evil Things','character',spi,'other',null],
- [13,'Children of Ungoliant','character',spi,'other',null],[14,'Huge and Horrible','army',spi,'other',true],
+ [11,'The Craft of Shelob','character',spi,'other',false],[12,'Evil Things','character',spi,'other',false],
+ [13,'Children of Ungoliant','character',spi,'other',false],[14,'Huge and Horrible','army',spi,'other',true],
  [15,'Her Own Offspring','muster',spi,'muster',false],
  [16,'His Will and His Malice','character','','other',false],[17,'His Will and His Malice','character','','other',false],
  [18,'Servants of Sauron','character','','other',false],[19,'Servants of Sauron','character','','other',false],[20,'Servants of Sauron','character','','other',false]

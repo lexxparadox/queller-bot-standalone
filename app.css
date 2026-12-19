@@ -294,3 +294,46 @@ label.toggle-control,.checks label.toggle-control,.kings-card label.toggle-contr
 .table-effect-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
 .table-effect-actions button{flex:1 1 130px;min-height:48px;white-space:normal;text-wrap:balance;padding:10px 12px}
 .table-effects .managed-card{margin:10px 0}
+
+/* Compact board-context army editor. */
+.army-edit-modal .modal-head{margin-bottom:8px}
+.army-context{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--line,#566157);border-radius:12px;background:#26332a;flex-wrap:wrap}
+.army-context span:last-child{margin-left:auto;color:#c5cabe;font-size:.88rem}
+.army-context-dot{width:12px;height:12px;border-radius:50%;background:#77b8f5}
+.army-context-dot.shadow{background:#e78170}
+.army-edit-units{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.army-edit-units .army-unit{border:1px solid #455147;border-radius:12px;padding:10px;background:#202c23;min-width:0}
+.army-edit-units .army-unit[hidden]{display:none}
+.army-edit-units .army-unit>span{display:block;font-weight:600;margin-bottom:7px}
+.army-edit-units .stepper{display:grid;grid-template-columns:46px minmax(30px,1fr) 46px;gap:4px}
+.army-edit-units .stepper button{height:46px;font-size:1.45rem;padding:0}
+.army-edit-units .stepper input{width:100%;padding:0;text-align:center;font-size:1.3rem;min-width:0}
+.army-edit-details{margin:14px 0;border:1px solid #455147;border-radius:10px;padding:10px}
+.army-edit-footer{position:sticky;bottom:0;display:grid;grid-template-columns:1fr 1.5fr;gap:10px;background:#19251c;padding:12px 0 2px;z-index:2}
+.card-effect-guide{border:1px solid #8c794a;background:#302a1e;border-radius:12px;padding:14px;margin:12px 0;line-height:1.45}
+.card-effect-guide h3{color:#e2c57d;margin:0 0 7px;font-size:1.06rem}
+.card-effect-guide p{margin:5px 0}
+.card-effect-fields{display:grid;gap:10px;margin:12px 0}
+.effect-recruit-row{padding:10px;border:1px solid #49564d;border-radius:10px}
+.effect-recruit-row h4{margin:0 0 8px;color:#ddc07b}
+.effect-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));gap:8px}
+.effect-counts input{width:100%;min-height:44px;text-align:center;font-size:1.15rem}
+details.quality-card{display:block}
+details.quality-card>summary{font-weight:700;color:#ddc07b}
+details.quality-card ul{font-size:.9rem;margin-bottom:10px}
+@media(max-width:360px){.army-edit-units .stepper{grid-template-columns:38px minmax(25px,1fr) 38px}.army-edit-units .army-unit{padding:8px}}
+
+/* Primary Shadow action */
+.recommended-action{border:1px solid #8a734b;border-radius:13px;background:linear-gradient(145deg,#342d20,#28271c);padding:16px;margin:12px 0 20px;display:grid;gap:12px}
+.recommended-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.recommended-heading .eyebrow{margin:0}
+.recommended-die{display:inline-flex;align-items:center;gap:7px;border:1px solid #786445;border-radius:9px;padding:7px 10px;font-weight:700;color:#e4c875;font-size:13px}
+.recommended-action h3{margin:0;font-size:clamp(19px,4.8vw,26px);line-height:1.25}
+.recommended-action small{line-height:1.45;color:var(--muted,#d0c6b5)}
+.recommended-army{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;text-align:center;gap:8px;background:#19251c;border-radius:10px;padding:12px;font-weight:700;color:#f4ebd4}
+.recommended-army b{color:#e2c174;font-size:20px}
+.recommended-go{min-height:58px;font-size:17px}
+.recommended-action details{margin:0}
+.secondary-actions{margin:16px 0}
+.recommended-route{display:flex;justify-content:center;margin:8px 0}
+.recommended-route .locator-map{width:min(100%,410px);height:210px}

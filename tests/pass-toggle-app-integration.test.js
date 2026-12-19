@@ -70,7 +70,7 @@ nodes['hunt-start'].checked=true;nodes['recommend-hunt'].onclick();assert.equal(
 verify(T.shadowCardHandHTML(),4);verify(T.warriorsHTML(),6);
 T.get().activeBattle={fpCard:true};verify(T.battleChecklistHTML(),5);
 verify(T.charactersHTML(),1);
-T.set(T.get(),'board','army');verify(T.modalHTML(),13);
+T.set(T.get(),'board','army');verify(T.modalHTML(),12); // Nazgûl tracked as a counted unit, not a unique attached character
 const locked=T.toggleHTML({dataKey:'army-character',dataValue:'Saruman',disabled:true,checked:false,label:'Saruman',icon:'character'});
 assert.match(locked,/data-army-character="Saruman" disabled/);
 assert(!errors.length,errors.map(e=>String(e)).join('; '));

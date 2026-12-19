@@ -14,7 +14,7 @@ const names=a=>[...new Set((a.nations?.length?a.nations:[a.nation]).filter(Boole
 const atWar=(s,N)=>Number(s.politicalStatus?.[N]?.position)===3;
 const partial=s=>(s.dice||[]).some(d=>!d.used&&!d.discarded&&n(d.armyMovesUsed)>0);
 function validDie(d,s,mode='normal'){
- if(!d||d.used||d.discarded||n(d.armyMovesUsed)>0||d.committedAction||partial(s)||s.phase!=='shadow-actions')return false;
+ if(!d||d.used||d.discarded||d.specialNotChosen||n(d.armyMovesUsed)>0||d.committedAction||partial(s)||s.phase!=='shadow-actions')return false;
  if(d.kind==='ruler'&&mode==='chieftain')return !String(d.symbol).startsWith('Eye');
  if(d.kind==='faction'&&d.symbol==='Wild Faction')return mode!=='chieftain'&&s.expansions?.includes('warriors')&&!(s.dice||[]).some(x=>x.kind!=='faction'&&validDie(x,s,mode));
  if(!['standard','ruler','lesser-balrog','lesser-gothmog'].includes(d.kind))return false;
