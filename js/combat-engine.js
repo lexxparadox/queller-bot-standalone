@@ -194,8 +194,108 @@ function nextRound(b){
 }
 function finish(s,b){
  if(s.activeBattle!==b||!roundComplete(b)||g.CardEngine.overflow(s).length)throw Error('Complete the combat decision first.');
- const rec={turn:s.turn,type:'combat-card-assistance',battleId:b.id,rounds:[...b.history,archive(b)],completedAt:new Date().toISOString()};
+ const rec={turn:s.turn,type:'combat-card-assistance',battleId:b.id,rounds:[...b.history,archive(b)],board:b.board?clone(b.board):null,completedAt:new Date().toISOString()};
  (s.battles||(s.battles=[])).push(rec);s.activeBattle=null;return rec;
 }
-g.CombatEngine={contexts,calls,label,create,evaluate,choose,recordLegal,recordCalls,reject,recordFact,commit,sorcerer,physicalDraw,roundComplete,nextRound,finish,resetAssessment,rank,facts};
+/* Board-state recording for physically resolved battles. No simulated dice or casualties. */
+const boardKeys=['regular','elite','leadership','nazgul','captainsOfWest','faction'];
+const armyUnits=a=>Number(a?.units?.regular||0)+Number(a?.units?.elite||0);
+const clone=x=>JSON.parse(JSON.stringify(x));
+const armyNations=a=>[...new Set([...(a.nations||[]),a.nation].filter(Boolean))];
+function boardLink(s,b,attackerIds,defenderIds){
+ const attackers=attackerIds.map(id=>s.armies.find(a=>a.id===id)),defenders=defenderIds.map(id=>s.armies.find(a=>a.id===id));
+ if(!attackers.length||!defenders.length||[...attackers,...defenders].some(a=>!a||armyUnits(a)<1)||attackers.some(a=>a.side!==attackers[0].side||a.region!==attackers[0].region)||defenders.some(a=>a.side===attackers[0].side||a.region!==defenders[0].region))return false;
+ b.board={attackerIds:[...new Set(attackerIds)],defenderIds:[...new Set(defenderIds)],attackerSide:attackers[0].side,origin:attackers[0].region,target:defenders[0].region,defenderNations:[...new Set(defenders.flatMap(armyNations))],politicsApplied:false};
+ return true;
+}
+function advanceNation(s,name,step=1){
+ const p=s.politicalStatus?.[name];if(!p)return false;
+ const before={...p};p.status='active';p.position=Math.min(3,Math.max(0,Number(p.position)||0)+step);return p.status!==before.status||p.position!==before.position;
+}
+function battlePolitics(s,b){
+ if(!b.board||b.board.politicsApplied)return [];
+ const changes=[];
+ for(const n of b.board.defenderNations){const p=s.politicalStatus?.[n];if(!p)continue;const before={...p};if(advanceNation(s,n))changes.push({nation:n,from:before.position,to:p.position,activated:before.status!=='active'});}
+ b.board.politicsApplied=true;b.board.politicalChanges=changes;return changes;
+}
+function charState(s,n){return s.kings?.darkChieftains?.[n]||s.characters?.[n]||(n==='Balrog'?s.lords?.balrog:n==='Gothmog'?s.lords?.gothmog:null);}
+function updateChars(s,a,eliminated=[]){
+ for(const n of eliminated){const c=charState(s,n);if(c){c.status=s.kings?.darkChieftains?.[n]||['Balrog','Gothmog'].includes(n)?'eliminated':'removed';c.location='';delete c.attachedTo;}
+  if(s.extraDice&&n==='Saruman')s.extraDice.saruman=false;if(s.extraDice&&n==='Witch-king')s.extraDice.witchKing=false;if(s.extraDice&&n==='Mouth of Sauron')s.extraDice.mouth=false;}
+ for(const n of a.attachedCharacters||[]){const c=charState(s,n);if(c){c.location=a.region;c.attachedTo=a.id;}}
+}
+function boardParticipants(s,b){return b.board?[...b.board.attackerIds,...b.board.defenderIds].map(id=>s.armies.find(a=>a.id===id)).filter(Boolean):[];}
+function boardDraft(s,b){return {units:Object.fromEntries(boardParticipants(s,b).map(a=>[a.id,{...a.units}])),removed:{},outcome:b.retreatInto===true?'stronghold':'stop',retreat:'',advance:b.retreatInto===true};}
+function boardPreview(s,b,plan,adjacency,nationByRegion){
+ const fail=reason=>({ok:false,reason}),link=b.board;if(!link)return fail('Link the armies first.');
+ const next=clone({armies:s.armies,characters:s.characters||{},kings:s.kings||{},lords:s.lords||{},extraDice:s.extraDice||{},regionStatus:s.regionStatus||{},politicalStatus:s.politicalStatus||{},shadowVP:s.shadowVP||0});
+ const participants=boardParticipants(s,b),changed=[];
+ const at=link.attackerIds.map(id=>next.armies.find(a=>a.id===id)).filter(Boolean),df=link.defenderIds.map(id=>next.armies.find(a=>a.id===id)).filter(Boolean);
+ if(!at.length&&!df.length)return fail('The battle armies have already been removed.');
+ for(const orig of participants){
+  if(orig.region!==(link.attackerIds.includes(orig.id)?link.origin:link.target))return fail('A participating army moved outside this battle. Reconcile the battle record.');
+  const a=next.armies.find(x=>x.id===orig.id),u=plan.units?.[orig.id];if(!u)return fail('Set the remaining figures in each participating army.');
+  const counts=Object.fromEntries(boardKeys.map(k=>[k,Number(u[k]||0)])),o=orig.units||{};
+  if(boardKeys.some(k=>!Number.isInteger(counts[k])||counts[k]<0)||counts.elite>Number(o.elite||0)||counts.regular>Number(o.regular||0)+Number(o.elite||0)-counts.elite||boardKeys.slice(2).some(k=>counts[k]>Number(o[k]||0)))return fail('Remaining figures exceed original figures or legal Elite reductions.');
+  const removed=[...new Set(plan.removed?.[orig.id]||[])];if(removed.some(n=>!(orig.attachedCharacters||[]).includes(n)))return fail('A removed character is not attached to this force.');
+  const wiped=counts.regular+counts.elite===0,eliminated=wiped?[...(orig.attachedCharacters||[])]:removed;
+  a.units=wiped?Object.fromEntries(boardKeys.map(k=>[k,0])):counts;a.attachedCharacters=(orig.attachedCharacters||[]).filter(n=>!eliminated.includes(n));delete a.valueData;updateChars(next,a,eliminated);
+  changed.push({armyId:a.id,side:a.side,region:a.region,before:clone(o),after:clone(a.units),removedCharacters:eliminated});
+ }
+ const survivors=xs=>xs.filter(a=>armyUnits(a)>0),attackers=survivors(at),defenders=survivors(df);
+ next.armies=next.armies.filter(a=>!participants.some(p=>p.id===a.id)||armyUnits(a)>0);
+ const outcome=plan.outcome||'stop',ending=outcome!=='continue';
+ if(outcome==='continue'&&(!attackers.length||!defenders.length))return fail('A force was eliminated; finish this battle.');
+ if(outcome==='continue'&&b.result?.retreat)return fail('Queller called for retreat. Finish rather than continue.');
+ if(!['stop','continue','retreat','stronghold'].includes(outcome))return fail('Select a valid battle outcome.');
+ if(outcome==='retreat'&&(!defenders.length||!attackers.length))return fail('No defending army remains to retreat.');
+ if(outcome==='retreat'&&b.context?.includes('siege'))return fail('A besieged army cannot retreat to another region.');
+ if(outcome==='stronghold'&&(!defenders.length||!attackers.length||link.origin===link.target||next.regionStatus[link.target]?.stronghold!=='yes'||next.regionStatus[link.target]?.siege&&next.regionStatus[link.target].siege!=='none'))return fail('A defending army can withdraw into an unbesieged stronghold only.');
+ const sum=xs=>xs.reduce((n,a)=>n+armyUnits(a),0);
+ function relocate(xs,to,cap=10,besiege=false){
+  if(!xs.length)return 'No surviving force to move.';
+  const ids=new Set(xs.map(a=>a.id)),other=next.armies.filter(a=>a.region===to&&!ids.has(a.id)),friends=other.filter(a=>a.side===xs[0].side);
+  if(!besiege&&other.some(a=>a.side!==xs[0].side))return 'The destination contains an opposing army.';
+  if(sum(xs)+sum(friends)>cap)return 'The destination would exceed its stacking limit. Record the physical excess removals.';
+  for(const a of xs){a.region=to;updateChars(next,a);}
+  const all=[...friends,...xs];if(all.length>1){
+   const dest=all[0];for(const a of all.slice(1)){for(const k of boardKeys)dest.units[k]=Number(dest.units[k]||0)+Number(a.units[k]||0);dest.nations=[...new Set([...armyNations(dest),...armyNations(a)])];dest.nation=dest.nations.length===1?dest.nations[0]:'';dest.attachedCharacters=[...new Set([...(dest.attachedCharacters||[]),...(a.attachedCharacters||[])])];next.armies=next.armies.filter(x=>x.id!==a.id);}delete dest.valueData;updateChars(next,dest);
+  }
+  return null;
+ }
+ const rs=next.regionStatus[link.target]||{};
+ if(outcome==='retreat'){
+  const to=plan.retreat,side=defenders[0].side,dest=next.regionStatus[to]||{};
+  if(!(adjacency[link.target]||[]).includes(to)||to===link.origin||next.armies.some(a=>a.region===to&&a.side!==side)||['city','town','stronghold'].includes(dest.settlementType)&&dest.owner&&dest.owner!==side&&dest.owner!=='neutral'||dest.siege&&dest.siege!=='none')return fail('Select a legally accessible neighbouring retreat region.');
+  const e=relocate(defenders,to);if(e)return fail(e);
+ }
+ const capture=ending&&attackers.length&&(!defenders.length||outcome==='retreat');
+ const effectiveAdvance=!!plan.advance||!!(capture&&link.origin===link.target);
+ if(outcome==='stronghold'){
+  if(sum(defenders)>5)return fail('Record the excess defending units before entering the stronghold (maximum five).');
+  if(!plan.advance)return fail('The attacker must advance to establish a siege.');
+  const e=relocate(attackers,link.target,10,true);if(e)return fail(e);
+  next.regionStatus[link.target]={...rs,siege:link.attackerSide==='shadow'?'shadow':'fp'};
+ }else if(effectiveAdvance){
+  if(!capture)return fail('The defender must retreat or be eliminated before an advance.');
+  if(link.origin!==link.target){const e=relocate(attackers,link.target);if(e)return fail(e);}
+  if(['city','town','stronghold'].includes(rs.settlementType)||rs.stronghold==='yes'){
+   const side=link.attackerSide,previous=rs.owner||rs.initialOwner;
+   if(previous!==side){const value=rs.stronghold==='yes'||rs.settlementType==='stronghold'?2:rs.settlementType==='city'?1:0;
+    if((rs.initialOwner||previous)==='free-peoples')next.shadowVP=Math.max(0,Number(next.shadowVP||0)+(side==='shadow'?value:previous==='shadow'?-value:0));
+    const nation=rs.nation||nationByRegion[link.target];if(nation)advanceNation(next,nation);
+    next.regionStatus[link.target]={...rs,owner:side,conquered:side!==(rs.initialOwner||previous),siege:'none'};
+   }
+  }
+  const nation=rs.nation||nationByRegion[link.target];if(nation&&(link.attackerSide==='shadow'?['Dwarves','Elves','North','Gondor','Rohan'].includes(nation):['Isengard','Sauron','Southrons & Easterlings'].includes(nation)))advanceNation(next,nation,0);
+ }
+ // Resolve the siege flags only when the besieging or besieged side is eliminated.
+ if(ending&&link.origin===link.target&&(!attackers.length||!defenders.length)){next.regionStatus[link.target]={...next.regionStatus[link.target],siege:'none'};}
+ return {ok:true,state:next,record:{outcome,retreat:outcome==='retreat'?plan.retreat:null,advance:effectiveAdvance,forces:changed},ending};
+}
+function boardCommit(s,b,result){
+ if(!result?.ok)throw Error(result?.reason||'Battle result is not valid.');
+ Object.assign(s,result.state);b.board.roundResults=b.board.roundResults||[];b.board.roundResults.push({round:b.round,...result.record});delete b.boardDraft;
+}
+g.CombatEngine={contexts,calls,label,create,evaluate,choose,recordLegal,recordCalls,reject,recordFact,commit,sorcerer,physicalDraw,roundComplete,nextRound,finish,resetAssessment,rank,facts,boardLink,boardParticipants,boardDraft,boardPreview,boardCommit,battlePolitics,advanceNation};
 })(window);

@@ -145,7 +145,7 @@ function execute(s,plan,newId){
   const dc=next.kings?.darkChieftains?.[plan.name],defs={'The Black Serpent':['Southrons & Easterlings',['Gondor']],'The Shadow of Mirkwood':['Sauron',['Elves','Dwarves','North']],'Ugluk':['Isengard',['Rohan']]},def=defs[plan.name];
   const a=next.armies.find(a=>a.id===plan.armyId&&a.side==='shadow');
   if(!def||dc?.status!=='not-in-play'||(!def[1].some(N=>atWar(s,N))&&!(plan.name==='Ugluk'&&s.fellowship?.revealed===true))||!a||!names(a).includes(def[0])||n(a.units?.regular)+n(a.units?.elite)<1)return fail('Dark Chieftain placement is no longer eligible.');
-  region=a.region;armyId=a.id;Object.assign(dc,{status:'in-play',location:region,enteredTurn:next.turn});summary=plan.name+' enters '+region;
+  region=a.region;armyId=a.id;Object.assign(dc,{status:'in-play',location:region,enteredTurn:next.turn,attachedTo:a.id});a.attachedCharacters=[...new Set([...(a.attachedCharacters||[]),plan.name])];delete a.valueData;summary=plan.name+' enters '+region;
  }else if(plan.mode==='manual'){
   if(!String(plan.note||'').trim())return fail('Describe the physical action and reconcile any changes using the board/state controls.');
   summary='Manual Muster: '+String(plan.note).trim();
