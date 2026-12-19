@@ -199,6 +199,25 @@
     const enemyRegions=new Set(armies.filter(a=>a.side===enemySide).map(a=>a.region));
     const blocked=new Set([...enemyRegions].filter(r=>r!==target));
     const route=shortestNextRegions(army.region,target,adjacency,blocked);
+    // A blocker is a battle, not a traversable map node. Consider only a
+    // first-step attack that shortens the viable route; never predict victory.
+    if(army.side==='shadow'&&typeof input.assessBlockingAttack==='function'){
+      const alternatives=[];
+      for(const nextRegion of adjacency[army.region]||[]){
+        if(!blocked.has(nextRegion))continue;
+        const rest=new Set([...blocked].filter(r=>r!==nextRegion));rest.add(army.region);
+        const tail=shortestPath(nextRegion,target,adjacency,rest);
+        if(!tail||tail.length>=route.distance)continue;
+        const path=[army.region,...tail];
+        if(input.assessBlockingAttack(nextRegion,path)!==true)continue;
+        alternatives.push({nextRegion,path,distance:tail.length});
+      }
+      alternatives.sort((a,b)=>a.distance-b.distance||a.nextRegion.localeCompare(b.nextRegion));
+      const best=alternatives[0];
+      if(best)return {...best,status:'ready',action:'attack',target,targetOccupied:enemyRegions.has(target),blockingAttack:true,clearDistance:route.distance,
+        reason:'Attack '+best.nextRegion+' to open a shorter route toward '+target+(Number.isFinite(route.distance)?' ('+best.distance+' instead of '+route.distance+' regions).':'; no clear alternative route exists.')+' Resolve combat before recalculating the route.',
+        warnings:[],blockedRegions:[...blocked],threatAvoidance:'attack-check',splitDecision:{status:'not-applicable'}};
+    }
     if(route.distance===Infinity)return {status:'blocked',reason:'No clear shortest route reaches the target without crossing an enemy army.',path:null,blockedRegions:[...blocked]};
     if(route.distance===0)return {status:'at-target',reason:'The selected army is already in the target region.',path:[army.region],nextRegion:null,action:'hold'};
     const targetOccupied=enemyRegions.has(target),adjacent=route.distance===1;

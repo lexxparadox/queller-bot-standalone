@@ -337,3 +337,13 @@ details.quality-card ul{font-size:.9rem;margin-bottom:10px}
 .secondary-actions{margin:16px 0}
 .recommended-route{display:flex;justify-content:center;margin:8px 0}
 .recommended-route .locator-map{width:min(100%,410px);height:210px}
+
+/* Alternative recommendation: deliberately distinct from the gold commit button. */
+.next-choice{min-height:48px;margin-top:8px;border-color:#8b7353;background:#3a3025;color:#f2e5ce;font-weight:700;white-space:normal}
+.skip-status{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:6px 0;color:#c9c2ae}
+.skip-status .quiet{min-height:44px}
+
+/* Shadow manual movement uses the same large gold/brown choices as Muster. */
+.override-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:8px;margin:8px 0 12px}
+.override-tile{display:flex;flex-direction:column;align-items:flex-start;text-align:left;justify-content:center;gap:3px;min-height:56px;padding:10px 12px;border:1px solid #766247;border-radius:12px;background:#382e20;color:#f3e9d6;white-space:normal;overflow-wrap:anywhere}
+.override-tile small{font-size:12px;color:inherit;opacity:.85}.override-tile.selected{background:#ddc27b;color:#211b12;border-color:#f9e6ae}.override-tile.selected strong::after{content:' ✓'}.override-tile:disabled{opacity:.45}.override-modal .notice button{float:right;margin-left:8px}.override-modal .fp-map-view{margin:10px 0}.override-move{min-height:50px}.attack-destination .fp-destination-pulse{border-color:#f5ad92;background:#964b37e8;color:#fff4d2;font-size:19px;display:grid;place-items:center}.attack-destination .fp-destination-pulse::after{border-color:#f5ad92}.attack-destination.picked .fp-destination-pulse::before{content:none}.override-modal .notice:after{content:'';display:block;clear:both}

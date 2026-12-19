@@ -1,6 +1,6 @@
 
 (()=>{'use strict';
-const APP_VERSION='1.41';
+const APP_VERSION='1.43';
 const KEY='queller-bot-static-v1';
 const expansions=[['warriors','Warriors of Middle-earth'],['kings','Kings of Middle-earth'],['lords','Lords of Middle-earth']];
 const STATE_OWNERSHIP={PLAYER:'Player-entered',ACTION:'Confirmed action',DERIVED:'Derived automatically',SYSTEM:'System-managed'};
@@ -411,6 +411,28 @@ function simulatedThreatsAfterMove(army,nextRegion,movingUnits=null){
  const threat=calculateThreatRegions(armies);
  return {regions:[...threat.regions],reasons:Object.fromEntries(threat.reasons)};
 }
+// For a non-target blocking battle, use attacking/mobile value, not the
+// defensive stronghold multiplier at the attacker's origin.
+function blockingAttackEligible(army,blocker,path){
+ if(M().partial(state)||choiceRejected({action:'attack',armyId:army.id,origin:army.region,target:blocker},'Army'))return false;
+ const nations=armyNationList(army),p=quellerArmyRecordProfile(army);
+ if(!p||!nations.length||nations.some(n=>Number(nationPoliticalStatus(n)?.position)!==3)||p.regular+p.elite<1||p.unknownLeadershipCharacters.length||p.hasUnassignedLeadership||p.hasUnmodelledFaction)return false;
+ if([army.region,blocker].some(r=>state.regionStatus?.[r]?.siege&&state.regionStatus[r].siege!=='none'))return false;
+ // Aggressive against the blocker AND any recorded defender on the shorter path.
+ for(const region of path.slice(1)){
+  const op=quellerArmyProfile(region,'free-peoples');if(!op)continue;
+  if(op.unknownLeadershipCharacters.length||op.hasUnmodelledFaction||op.regular+op.elite<1)return false;
+  const bonus=['city','fortification'].includes(state.regionStatus?.[region]?.settlementType)?1:0;
+  if(p.mobileBase<(op.isGarrison?op.strongholdAdjusted:op.base+bonus))return false;
+ }
+ // Conservatively test exposure if the army advances, without deleting defenders.
+ const prior=calculateThreatRegions().regions,after=simulatedThreatsAfterMove(army,blocker).regions;
+ return !after.some(r=>!prior.has(r)&&regionDistance(blocker,r)>=regionDistance(army.region,r));
+}
+function motionAction(a,t,m){
+ const destination=m.nextRegion||t.target.region;
+ return {status:'recommended',armyId:a.id,origin:a.region,target:m.action==='attack'?destination:t.target.region,strategicTarget:t.target.region,nextRegion:destination,action:m.action,blockingAttack:!!m.blockingAttack,label:m.action==='attack'?'Attack '+destination+' from '+a.region:'Move '+a.region+' → '+destination,reason:m.reason||t.reason};
+}
 function movementEvaluation(shadowArmy,targetResult){
  if(!shadowArmy||!targetResult?.target)return null;
  const currentThreat=calculateThreatRegions();
@@ -419,6 +441,7 @@ function movementEvaluation(shadowArmy,targetResult){
   target:targetResult.target.region,adjacency:mapAdjacency,
   armies:state.armies.map(a=>({id:a.id,side:a.side,region:a.region})),regionStatus:state.regionStatus||{},
   currentThreatRegions:[...currentThreat.regions],
+  assessBlockingAttack:(blocker,path)=>blockingAttackEligible(shadowArmy,blocker,path),
   simulateThreatsAfterMove:plan=>simulatedThreatsAfterMove(shadowArmy,plan.nextRegion,plan.movingUnits||null)
  });
 }
@@ -443,9 +466,9 @@ function boardStateFeedbackHTML(region,army,moving){
  if(move.status==='at-target')return `<div class="board-state-strip ready-state"><div><span class="board-state-label">QUELLER ROUTE</span><strong>${esc(army.region)} · already at target</strong></div><small>${esc(move.reason)}</small></div>`;
  if(move.status==='split-required')return `<div class="board-state-strip warning-state"><div><span class="board-state-label">THREAT-AWARE MOVE</span><strong>Split at ${esc(army.region)} → ${esc(move.nextRegion)}</strong></div><small>${esc(move.reason)}</small></div>`;
  if(move.path?.length>=2){
-  const routeLabel=move.action==='attack'?`Attack ${target.target.region}`:`${army.region} → ${move.nextRegion}`;
+  const routeLabel=move.action==='attack'?`Attack ${move.nextRegion}`:`${army.region} → ${move.nextRegion}`;
   const threatNote=move.threatAvoidance==='distance-exception'?` · allowed because the move closes on the new threat`:'';
-  return `<div class="board-state-strip ready-state"><div><span class="board-state-label">QUELLER ROUTE</span><strong>${esc(routeLabel)}</strong></div><small>Target: ${esc(target.target.region)} · route available · ${move.distance} region${move.distance===1?'':'s'} to target${threatNote}.</small></div>`;
+  return `<div class="board-state-strip ready-state"><div><span class="board-state-label">QUELLER ROUTE</span><strong>${esc(routeLabel)}</strong></div><small>${move.blockingAttack?'If successful, recalculate the route toward '+esc(target.target.region)+'.':'Target: '+esc(target.target.region)+' · route available · '+move.distance+' region'+(move.distance===1?'':'s')+' to target'+threatNote+'.'}</small></div>`;
  }
  return `<div class="board-state-strip warning-state"><div><span class="board-state-label">QUELLER ROUTE</span><strong>Target · ${esc(target.target.region)}</strong></div><small>No arrows shown — ${esc(move.reason||'no drawable route is available.')}</small></div>`;
 }
@@ -456,7 +479,7 @@ function boardRouteOverlayHTML(army){
  if(!target?.target)return '';
  const move=movementEvaluation(army,target);
  if(!move?.path||move.path.length<2)return '';
- const points=move.path.map(mapRegion).filter(Boolean);
+ const points=(move.blockingAttack?move.path.slice(0,2):move.path).map(mapRegion).filter(Boolean);
  if(points.length<2)return '';
  const allPts=points.map(r=>`${r.x},${r.y}`).join(' ');
  const firstPts=points.slice(0,2).map(r=>`${r.x},${r.y}`).join(' ');
@@ -470,8 +493,44 @@ function boardRouteOverlayHTML(army){
    <circle class="board-route-origin" cx="${origin.x}" cy="${origin.y}" r="7"/>
    ${midDots}
    <circle class="board-route-target" cx="${dest.x}" cy="${dest.y}" r="8.5"/>
-  </svg><div class="board-route-key"><span><i class="origin"></i>${esc(army.region)}</span><strong>${move.action==='split-move'?'Split + ':''}→ ${esc(move.nextRegion||target.target.region)}</strong><span><i class="target"></i>${esc(target.target.region)}</span></div>`;
+  </svg><div class="board-route-key"><span><i class="origin"></i>${esc(army.region)}</span><strong>${move.action==='split-move'?'Split + ':move.action==='attack'?'Attack ':''}→ ${esc(move.nextRegion||target.target.region)}</strong><span><i class="target"></i>${esc(move.blockingAttack?move.nextRegion:target.target.region)}</span></div>`;
 }
+
+// A rejected physical option is local to the current action opportunity.
+// Identity deliberately ignores the chosen die and the strategy entry branch.
+function choiceScope(){
+ return JSON.stringify([state.turn,state.phase,state.fpActions?.length||0,state.dice.map(d=>[d.id,!!d.used,!!d.discarded,Number(d.armyMovesUsed||0)])]);
+}
+function skippedChoices(){
+ const x=state.skippedChoices;return x?.scope===choiceScope()&&Array.isArray(x.keys)?x.keys:[];
+}
+function choiceIdentity(a,flow=''){
+ if(!a)return '';
+ const p=a.musterPlan||(flow==='Muster'&&a.mode?a:null),card=a.cardId||p?.cardId;
+ if(card)return 'card:'+card;
+ const deck=a.deck||(a.action==='draw-faction-card'||a.action==='draw-faction-event'?'faction':null);
+ if(deck)return 'draw:'+deck;
+ if(p){const fields=p.mode==='recruit'?(p.placements||[]).map(x=>[x.region,x.type]).sort():p.mode==='politics'?[p.nation]:p.mode==='minion'?[p.name,p.region]:p.mode==='chieftain'?[p.name,p.armyId]:[];return 'muster:'+JSON.stringify([p.mode,fields]);}
+ if(a.action==='end-army-action')return '';
+ if(a.characterName==='Witch-king'||a.reasonCode==='witch-king-placement')return 'character:witch-king-placement';
+ if(a.armyId&&['move','split-move','attack'].includes(a.action))return 'army:'+JSON.stringify([a.armyId,a.origin,a.nextRegion||a.target,a.action]);
+ if(a.action)return 'action:'+JSON.stringify([a.action,a.faction||null,a.armyId||null,a.target||null]);
+ return a.label?'option:'+flow+':'+a.label:'';
+}
+function choiceRejected(a,flow=''){const key=choiceIdentity(a,flow);return !!key&&skippedChoices().includes(key);}
+function rejectChoice(a,flow=''){
+ const key=choiceIdentity(a,flow);if(!key)return false;
+ if(skippedChoices().includes(key))return false;
+ state.skippedChoices={scope:choiceScope(),keys:[...skippedChoices(),key]};
+ return true;
+}
+function clearSkippedChoice(key){const keys=skippedChoices().filter(x=>x!==key);if(keys.length)state.skippedChoices={scope:choiceScope(),keys};else delete state.skippedChoices;}
+function nextChoice(a,flow=''){
+ if(!rejectChoice(a,flow))return false;
+ modal=null;recommendedDraft=null;musterDraft=null;cardDieId=null;recommendedCardMode=null;tab='turn';save();render();return true;
+}
+function skipButton(id){return '<button class="secondary full next-choice" id="'+id+'">Cannot do this — next choice</button>';}
+function resetSkippedHTML(){const n=skippedChoices().length;return n?'<div class="skip-status"><small>'+n+' choice'+(n===1?'':'s')+' skipped for this action.</small><button class="quiet" id="reset-skipped-choices">Reconsider skipped choices</button></div>':'';}
 
 function stage5ArmyFlow(){
  const partial=state.dice.find(d=>!d.used&&Number(d.armyMovesUsed||0)>0);
@@ -481,39 +540,41 @@ function stage5ArmyFlow(){
   const t=quellerTargetSelection(a); if(!t?.target)continue;
   const m=movementEvaluation(a,t); if(!m||!['ready','needs-check','split-required'].includes(m.status))continue;
   if(m.action!=='attack'&&!QuellerEngine.validateArmyArrival({army:a,occupants:state.armies.filter(x=>x.id!==a.id&&x.region===m.nextRegion),movingUnits:m.action==='split-move'?m.splitDecision?.movingUnits:a.units,fromSiege:state.regionStatus?.[a.region]?.siege,toSiege:state.regionStatus?.[m.nextRegion]?.siege,movedIds:partial?.movedArmyIds||[],priorMoves:partial?.armyMovesUsed}).ok)continue;
-  if(m.action==='attack'&&(partial||!classificationForArmy(a,t.target.region)?.aggressive))continue;
-  const action={status:'recommended',armyId:a.id,origin:a.region,target:t.target.region,nextRegion:m.nextRegion||t.target.region,action:m.action,label:m.action==='attack'?`Attack ${t.target.region} from ${a.region}`:`Move ${a.region} → ${m.nextRegion||t.target.region}`,reason:m.reason||t.reason};
-  if(t.target.priority===2&&!threatAction)threatAction=action;
+  if(m.action==='attack'&&(partial||(!m.blockingAttack&&!classificationForArmy(a,m.nextRegion)?.aggressive)))continue;
+  const action=motionAction(a,t,m);
+  if(choiceRejected(action,'Army'))continue;
+  if(t.target.priority===2&&!m.blockingAttack&&!threatAction)threatAction=action;
   const targetOccupied=state.armies.some(x=>x.side==='free-peoples'&&x.region===t.target.region);
-  if(!targetOccupied&&m.path?.length&&!exposedAction)exposedAction={...action,reason:`${t.target.region} is an empty Queller target with a clear route; Army flowchart checks exposed targets before ordinary target movement.`};
+  if(!targetOccupied&&m.action!=='attack'&&m.path?.length&&m.distance===t.target.distance&&!exposedAction)exposedAction={...action,reason:`${t.target.region} is an empty Queller target with a clear route; Army flowchart checks exposed targets before ordinary target movement.`};
   if(m.action==='attack'&&m.distance===1&&!adjacentTargetAction)adjacentTargetAction=action;
   const c=classificationForArmy(a,t.target.region);
-  if(c?.mobile&&!mobileAction)mobileAction=action;
-  if(!anyArmyAction)anyArmyAction=action;
+  if((c?.mobile||m.blockingAttack)&&!mobileAction)mobileAction=action;
+  if(m.action!=='attack'&&!anyArmyAction)anyArmyAction=action;
  }
  return QuellerEngine.evaluateArmyFlow({threatAction,exposedAction,adjacentTargetAction,mobileAction,anyArmyAction});
 }
 function stage5CharacterFlow(){
  let aggressiveAttackAction=null;
  for(const a of state.armies.filter(a=>a.side==='shadow')){
-  const t=quellerTargetSelection(a);if(!t?.target)continue;const m=movementEvaluation(a,t);if(m?.action!=='attack'||m.distance!==1)continue;
+  const t=quellerTargetSelection(a);if(!t?.target)continue;const m=movementEvaluation(a,t);if(m?.action!=='attack'||m.distance!==1||m.blockingAttack)continue;
   const p=quellerArmyRecordProfile(a),c=classificationForArmy(a,t.target.region),units=(p?.regular||0)+(p?.elite||0),maxLeadership=Math.min(5,units),hasWK=(a.attachedCharacters||[]).includes('Witch-king');
-  if(c?.aggressive&&(hasWK||Number(p?.knownLeadership)>=maxLeadership)){aggressiveAttackAction={status:'recommended',action:'attack',armyId:a.id,origin:a.region,target:t.target.region,label:`Attack ${t.target.region} with the aggressive army at ${a.region}`,reason:'Character flowchart: an aggressive army is adjacent and contains the Witch-king or maximum usable leadership.'};break;}
+  if(c?.aggressive&&(hasWK||Number(p?.knownLeadership)>=maxLeadership)){const candidate={status:'recommended',action:'attack',armyId:a.id,origin:a.region,target:t.target.region,label:`Attack ${t.target.region} with the aggressive army at ${a.region}`,reason:'Character flowchart: an aggressive army is adjacent and contains the Witch-king or maximum usable leadership.'};if(!choiceRejected(candidate,'Character')){aggressiveAttackAction=candidate;break;}}
  }
  let ledMoveAction=null;
  if(!aggressiveAttackAction)for(const a of state.armies.filter(a=>a.side==='shadow')){
   const t=quellerTargetSelection(a);if(!t?.target)continue;
   const p=quellerArmyRecordProfile(a),c=classificationForArmy(a,t.target.region),m=movementEvaluation(a,t);
-  if(!c?.mobile||!(p?.knownLeadership>0)||!m||!['ready','needs-check','split-required'].includes(m.status))continue;
-  if(m.action==='attack'&&!c.aggressive)continue;
+  if(!(c?.mobile||m?.blockingAttack)||!(p?.knownLeadership>0)||!m||!['ready','needs-check','split-required'].includes(m.status))continue;
+  if(m.action==='attack'&&!m.blockingAttack&&!c.aggressive)continue;
   if(!['move','split-move','attack'].includes(m.action))continue;
   if(m.action!=='attack'&&!QuellerEngine.validateArmyArrival({army:a,occupants:state.armies.filter(x=>x.id!==a.id&&x.region===m.nextRegion),movingUnits:m.action==='split-move'?m.splitDecision?.movingUnits:a.units,fromSiege:state.regionStatus?.[a.region]?.siege,toSiege:state.regionStatus?.[m.nextRegion]?.siege}).ok)continue;
-  ledMoveAction={status:'recommended',armyId:a.id,origin:a.region,target:t.target.region,nextRegion:m.nextRegion,action:m.action,label:m.action==='attack'?'Attack '+m.nextRegion+' from '+a.region:'Move led army '+a.region+' → '+m.nextRegion,reason:'Character flowchart: a mobile army with leadership has a valid step toward its target.'};break;
+  const candidate=motionAction(a,t,m);if(!choiceRejected(candidate,'Character')){ledMoveAction=candidate;break;}
  }
  const witchKingAction=stage5WitchKingPlacement();
  return QuellerEngine.evaluateCharacterFlow({aggressiveAttackAction,ledMoveAction,witchKingAction});
 }
 function stage5WitchKingPlacement(){
+ if(choiceRejected({characterName:'Witch-king'},'Character'))return null;
  const wk=state.characters?.['Witch-king'];if(wk?.status!=='in-play')return null;
  const attached=state.armies.find(a=>(a.attachedCharacters||[]).includes('Witch-king'));
  if(attached&&classificationForArmy(attached,quellerTargetSelection(attached)?.target?.region)?.mobile)return null;
@@ -550,19 +611,22 @@ function musterThreatened(region){
   const p=quellerArmyRecordProfile(a);return p&&!p.isGarrison&&p.base>gv;
  });
 }
-function musterPickPlacements(primary,firstType='elite',secondType='regular',seed=''){
+function musterPickPlacements(primary,firstType='elite',secondType='regular',seed='',allowedFirst=null){
  const order=(t)=>{const a=['elite','regular','nazgul'],i=a.indexOf(t);return [...a.slice(i),...a.slice(0,i)];};
  const tie=r=>[...(seed+r)].reduce((h,c)=>(Math.imul(h,31)+c.charCodeAt(0))>>>0,0);
  const choose=(origin,wanted,exclude=[],second=false,used=null)=>{
   const choices=order(wanted).filter(t=>!second||t!=='elite').flatMap((t,rank)=>M().legalPlacements(state,t).filter(p=>!exclude.includes(p.region)&&(!used||used.nation!==p.nation||used.type!==p.type||p.reserve.max>=2)).map(p=>({...p,rank})));
   choices.sort((a,b)=>regionDistance(origin,a.region)-regionDistance(origin,b.region)||a.rank-b.rank||tie(a.region)-tie(b.region)||a.region.localeCompare(b.region));
-  return choices[0]||null;
+  return choices;
  };
- const first=choose(primary,firstType);
- if(!first)return [];
- const second=first.type==='elite'?null:choose(first.region,secondType,[first.region],true,first);
- return [first,second].filter(Boolean).map(p=>({type:p.type,region:p.region}));
+ for(const first of choose(primary,firstType)){
+  if(allowedFirst&&!allowedFirst.includes(first.region))continue;
+  const seconds=first.type==='elite'?[null]:[...choose(first.region,secondType,[first.region],true,first),null];
+  for(const second of seconds){const placements=[first,second].filter(Boolean).map(p=>({type:p.type,region:p.region}));if(!choiceRejected({mode:'recruit',placements},'Muster'))return placements;}
+ }
+ return [];
 }
+
 function musterRecruitRecommendation(die,threatOnly=false){
  const legal=Object.keys(M().settlements).filter(r=>M().types.some(t=>M().placement(state,r,t).ok));
  if(!legal.length)return null;
@@ -591,37 +655,43 @@ function musterRecruitRecommendation(die,threatOnly=false){
    reason=target?'Recruit near the recorded target '+target+'.':'No reliable target recorded; confirm suggested settlement.';
   }
  }
- const placements=musterPickPlacements(primary,first,second,die?.id||'');
+ const placements=musterPickPlacements(primary,first,second,die?.id||'',threatOnly?threatened:null);
  if(!placements.length)return null;
  const v=M().voiceOptions(state);
  if(M().settlements[placements[0].region]?.[0]==='Isengard'){
   const voice=musterThreatened('Orthanc')?'voice-upgrade':'voice-recruit';
-  if(v.includes(voice))return {mode:voice,reason:'Queller Rule 27: Voice of Saruman at the Isengard primary.',threat:!!threatened.length};
+  if(v.includes(voice)&&!choiceRejected({mode:voice},'Muster'))return {mode:voice,reason:'Queller Rule 27: Voice of Saruman at the Isengard primary.',threat:!!threatened.length};
  }
  return {mode:'recruit',placements,reason,threat:!!threatened.length};
 }
 function recommendedMuster(die){
  if(!die)return null;
+ const ok=p=>p&&!choiceRejected(p,'Muster');
  const threat=M().validDie(die,state)?musterRecruitRecommendation(die,true):null;
- if(threat?.threat)return threat;
+ if(threat?.threat&&ok(threat))return threat;
  // Published minion ordering and the previously approved expansion extension.
  if(M().lordsEligible(state,'balrog')&&M().validDie(die,state,'balrog')){
   const bonus=['elite','regular'].find(t=>M().placement(state,'Moria',t,{bonus:true}).ok)||'';
-  return {mode:'balrog',bonus,reason:'Extended Queller: deploy legal Balrog before Gothmog.'};
+  const p={mode:'balrog',bonus,reason:'Extended Queller: deploy legal Balrog before Gothmog.'};if(ok(p))return p;
  }
- if(M().lordsEligible(state,'gothmog')&&M().validDie(die,state,'gothmog'))return {mode:'gothmog',reason:'Extended Queller: deploy eligible Gothmog.'};
- const base=M().baseMinions(state);
- if(base.length&&M().validDie(die,state,'minion'))return {mode:'minion',name:base[0].name,region:base[0].regions[0],reason:'Muster flowchart: eligible base minion. Check timing and version before deploying.'};
+ if(M().lordsEligible(state,'gothmog')&&M().validDie(die,state,'gothmog')){const p={mode:'gothmog',reason:'Extended Queller: deploy eligible Gothmog.'};if(ok(p))return p;}
+ if(M().validDie(die,state,'minion'))for(const b of M().baseMinions(state))for(const region of b.regions){
+  const p={mode:'minion',name:b.name,region,reason:'Muster flowchart: eligible base minion. Check timing and version before deploying.'};if(ok(p))return p;
+ }
  const kc=kingsRecommendChieftain();
- if(kc.status==='recommended'&&M().validDie(die,state,'chieftain'))return {mode:'chieftain',name:kc.name,armyId:kc.armyId,reason:kc.reason};
+ if(kc.status==='recommended'&&M().validDie(die,state,'chieftain')){const p={mode:'chieftain',name:kc.name,armyId:kc.armyId,reason:kc.reason};if(ok(p))return p;}
  if(!M().validDie(die,state))return null;
- if(!M().atWar(state,'Isengard'))return {mode:'politics',nation:'Isengard',reason:'Muster political priority: Isengard first.'};
- if(state.expansions.includes('warriors')&&!Object.values(state.warriors?.factions||{}).some(f=>f.inPlay)&&Object.values(state.warriors?.factions||{}).some(f=>f.eligible))return {mode:'manual',note:'',reason:'Muster flowchart: eligible faction before remaining political advances. Figure-level faction recruitment is manual.'};
- for(const nation of ['Sauron','Southrons & Easterlings'])if(!M().atWar(state,nation))return {mode:'politics',nation,reason:'Muster political priority: mobilise remaining Shadow nations.'};
+ if(!M().atWar(state,'Isengard')){const p={mode:'politics',nation:'Isengard',reason:'Muster political priority: Isengard first.'};if(ok(p))return p;}
+ if(state.expansions.includes('warriors')&&!Object.values(state.warriors?.factions||{}).some(f=>f.inPlay)&&Object.values(state.warriors?.factions||{}).some(f=>f.eligible)){
+  const p={mode:'manual',note:'',reason:'Muster flowchart: eligible faction before remaining political advances. Figure-level faction recruitment is manual.'};if(ok(p))return p;
+ }
+ for(const nation of ['Sauron','Southrons & Easterlings'])if(!M().atWar(state,nation)){const p={mode:'politics',nation,reason:'Muster political priority: mobilise remaining Shadow nations.'};if(ok(p))return p;}
  const card=(state.cards||[]).find(c=>c.type==='muster'&&eventCardPlayable(c,die));
  if(card)return {mode:'manual',cardId:card.id,note:'Resolve '+card.name+' and reconcile the physical board.',reason:'Muster flowchart: playable Muster card before normal recruitment.'};
- return musterRecruitRecommendation(die)||{mode:'manual',note:'',reason:'No validated recruitment found; return to the action flowchart or record a legal physical effect.'};
+ const recruit=musterRecruitRecommendation(die);if(ok(recruit))return recruit;
+ const manual={mode:'manual',note:'',reason:'No validated recruitment found; return to the action flowchart or record a legal physical effect.'};return ok(manual)?manual:null;
 }
+
 function musterTitle(p){
  if(!p)return 'No eligible Muster action';
  if(p.mode==='recruit')return p.placements.map(x=>x.type[0].toUpperCase()+x.type.slice(1)+' in '+x.region).join(' + ');
@@ -691,7 +761,7 @@ function musterModalHTML(){
  }
  if(p.mode==='manual'&&state.cardDecks&&ER())body='<div class="notice">For a tracked Event card, use card resolution to see its instructions and apply the effect.</div><button class="secondary full" id="muster-open-card">Resolve Muster Event card</button><label class="field">Other physical effect<input id="muster-note" value="'+esc(p.note||'')+'"></label>';
  const reserves=Object.entries(M().caps).map(([N,types])=>'<div class="counterline"><span>'+esc(N)+'</span><strong>'+Object.keys(types).map(t=>{const r=M().reserve(state,N,t);return (r.exact?r.max:r.min+'–'+r.max)+' '+(t==='nazgul'?'N':t==='elite'?'E':'R');}).join(' · ')+'</strong></div>').join('');
- return '<div class="modal-bg" id="modal-bg"><section class="modal muster-modal"><div class="modal-head"><div><p class="eyebrow">SHADOW ACTION</p><h2>Resolve Muster</h2></div><button class="quiet" id="close">Close</button></div><div class="notice"><strong>'+esc(d?.symbol||'Unavailable')+' · '+esc(d?.kindLabel||d?.kind||'')+'</strong><br>'+esc(musterTitle(p.recommended))+'<br><small>'+esc(p.reason||'')+'</small></div><div id="muster-form"><div id="muster-error" class="notice warning hidden" role="alert"></div><label class="field">Action'+musterSelect('muster-mode',modes,p.mode)+'</label>'+body+'<details><summary>Available reinforcements</summary>'+reserves+'<small class="muted">Ranges mean mixed or unidentified national units. Verify the physical reserve; no separate counter to maintain.</small></details><div class="modal-actions"><button class="secondary" id="cancel-muster">Cancel</button><button class="primary" id="apply-muster" '+(!modes.length?'disabled':'')+'>Apply &amp; spend die</button></div></div><div id="muster-confirm-panel" class="muster-confirm-panel hidden" role="group" aria-labelledby="muster-confirm-title"><h3 id="muster-confirm-title">Confirm Muster action</h3><p id="muster-confirm-summary" class="notice"></p><p>Does the physical board state match this action, is it legal, and are any required figures available?</p><p id="muster-confirm-timing" class="notice hidden">For this minion, also confirm the base character version, legal placement and Queller timing: if FP has Will of the West, no minion has entered and Gandalf the White has not entered, save Muster until the last die.</p><div class="muster-confirm-actions"><button type="button" class="secondary" id="muster-no">No</button><button type="button" class="primary" id="muster-yes">Yes</button></div><small class="muted">Yes applies the action and spends the die. No returns to your selections.</small></div></section></div>';
+ return '<div class="modal-bg" id="modal-bg"><section class="modal muster-modal"><div class="modal-head"><div><p class="eyebrow">SHADOW ACTION</p><h2>Resolve Muster</h2></div><button class="quiet" id="close">Close</button></div><div class="notice"><strong>'+esc(d?.symbol||'Unavailable')+' · '+esc(d?.kindLabel||d?.kind||'')+'</strong><br>'+esc(musterTitle(p.recommended))+'<br><small>'+esc(p.reason||'')+'</small></div><div id="muster-form"><div id="muster-error" class="notice warning hidden" role="alert"></div><label class="field">Action'+musterSelect('muster-mode',modes,p.mode)+'</label>'+body+'<details><summary>Available reinforcements</summary>'+reserves+'<small class="muted">Ranges mean mixed or unidentified national units. Verify the physical reserve; no separate counter to maintain.</small></details><div class="modal-actions"><button class="secondary" id="cancel-muster">Cancel</button><button class="primary" id="apply-muster" '+(!modes.length?'disabled':'')+'>Apply &amp; spend die</button></div>'+skipButton('skip-muster-form')+'</div><div id="muster-confirm-panel" class="muster-confirm-panel hidden" role="group" aria-labelledby="muster-confirm-title"><h3 id="muster-confirm-title">Confirm Muster action</h3><p id="muster-confirm-summary" class="notice"></p><p>Does the physical board state match this action, is it legal, and are any required figures available?</p><p id="muster-confirm-timing" class="notice hidden">For this minion, also confirm the base character version, legal placement and Queller timing: if FP has Will of the West, no minion has entered and Gandalf the White has not entered, save Muster until the last die.</p><div class="muster-confirm-actions"><button type="button" class="secondary" id="muster-no">No</button><button type="button" class="primary" id="muster-yes">Yes</button></div>'+skipButton('skip-muster-confirm')+'<small class="muted">Yes applies the action and spends the die. No returns to your selections.</small></div></section></div>';
 }
 function bindMuster(){
  const by=id=>document.getElementById(id);
@@ -715,20 +785,26 @@ function bindMuster(){
  let pending=null;
  const current=()=>modal==='muster'&&musterDraft===draft&&by('muster-form')===form;
  const showForm=()=>{pending=null;panel.classList.add('hidden');form.classList.remove('hidden');applyButton.focus?.();};
- if(applyButton)applyButton.onclick=()=>{
-  if(!current()||!draft||pending)return;
+ const readPlan=()=>{
   const value=id=>by(id)?.value||'',p={...draft,mode:value('muster-mode'),confirmed:false};
   if(p.mode==='recruit')p.placements=[value('muster-first'),value('muster-second')].filter(Boolean).map(s=>{const [region,type]=s.split('|');return {region,type};});
   if(p.mode==='politics')p.nation=value('muster-nation');
   if(p.mode==='balrog')p.bonus=value('muster-bonus');
   if(p.mode==='minion'){p.name=value('muster-minion');p.region=value('muster-minion-region');p.minionTimingConfirmed=false;}
   if(p.mode==='manual'){p.note=value('muster-note');p.cardId=value('muster-card');}
-  pending=p;
+  return p;
+ };
+ if(applyButton)applyButton.onclick=()=>{
+  if(!current()||!draft||pending)return;
+  const p=readPlan();pending=p;
   by('muster-error').classList.add('hidden');
   by('muster-confirm-summary').textContent=musterTitle(p)+(p.mode==='minion'?' in '+p.region:'');
   by('muster-confirm-timing').classList.toggle('hidden',p.mode!=='minion');
   form.classList.add('hidden');panel.classList.remove('hidden');panel.scrollIntoView?.({block:'nearest'});by('muster-no').focus?.();
  };
+ const skipForm=by('skip-muster-form'),skipConfirm=by('skip-muster-confirm');
+ if(skipForm)skipForm.onclick=()=>{if(by('skip-muster-form')===skipForm&&current()&&!pending){const p=readPlan();if(p.mode==='manual'&&!p.cardId&&draft.recommended?.cardId)p.cardId=draft.recommended.cardId;nextChoice(p,'Muster');}};
+ if(skipConfirm)skipConfirm.onclick=()=>{if(by('skip-muster-confirm')===skipConfirm&&current()&&pending){const p={...pending};if(p.mode==='manual'&&!p.cardId&&draft.recommended?.cardId)p.cardId=draft.recommended.cardId;nextChoice(p,'Muster');}};
  if(by('muster-no'))by('muster-no').onclick=()=>{if(current()&&pending)showForm();};
  if(by('muster-yes'))by('muster-yes').onclick=()=>{
   if(!current()||!pending)return;
@@ -744,15 +820,21 @@ function bindMuster(){
 
 function stage5MusterFlow(){
  if(musterFlowCache)return musterFlowCache;
- const d=M().availableDice(state)[0]|| (kingsRecommendChieftain().status==='recommended'?M().availableDice(state,'chieftain')[0]:null);
+ const candidates=[...M().availableDice(state),...(kingsRecommendChieftain().status==='recommended'?M().availableDice(state,'chieftain'):[])];
+ let entry=null;for(const die of candidates){const p= recommendedMuster(die);if(p){entry={d:die,p};break;}}const d=entry?.d;
  if(!d)return {flowchart:'Muster',status:'none',reasonCode:'no-die',reason:'No usable Muster result or an Army action is unfinished.'};
- const p=recommendedMuster(d);
+ const p=entry.p;
  if(!p)return {flowchart:'Muster',status:'none',reasonCode:'phase5-return',reason:'No legal Muster branch resolved.'};
  return musterFlowCache={flowchart:'Muster',status:'recommended',label:p.cardId?'Play '+(state.cards.find(c=>c.id===p.cardId)?.name||'Muster card'):musterTitle(p),reason:p.reason,reasonCode:p.threat?'threat-muster':['minion','balrog','gothmog','chieftain'].includes(p.mode)?'recruit-minion':p.mode==='politics'?'politics':'normal-muster',musterMode:p.mode,musterPlan:p,dieId:d.id};
 }
-function stage5EventFlow(){if(state.cardDecks){const match=QuellerEngine.selectNextActionDie({availableDice:state.dice.filter(d=>!d.used&&!d.discarded),requestedFlowchart:'Event'});const die=state.dice.find(x=>x.id===match.selectedDieId&&cardActionAvailable(x))||state.dice.find(x=>!x.used&&!x.discarded&&x.symbol==='Card Draw');return die&&cardActionAvailable(die)?managedEventPreview(die):{status:'none',reason:'No Event or Card Draw die available.'};}return QuellerEngine.evaluateEventFlow({hand:state.cards||[],handLimit:state.cardHandLimit||6,usingEventDie:state.dice.some(d=>!d.used&&['Event','Card Draw'].includes(d.symbol)),usingWarriors:state.expansions.includes('warriors')});}
+function stage5EventFlow(){if(state.cardDecks){
+ const available=state.dice.filter(d=>QuellerEngine.countUnusedActionDice([d])>0),match=QuellerEngine.selectNextActionDie({availableDice:available,requestedFlowchart:'Event'});
+ const dice=available.filter(d=>cardActionAvailable(d)&&(d.symbol==='Event'||d.symbol==='Card Draw')).sort((a,b)=>Number(b.id===match.selectedDieId)-Number(a.id===match.selectedDieId));
+ for(const die of dice){const r=managedEventPreview(die);if(r?.status==='recommended'&&!choiceRejected(r,'Event'))return r;}
+ return {status:'none',reason:'No eligible Event or Card Draw choice for the remaining dice.'};
+ }return QuellerEngine.evaluateEventFlow({hand:state.cards||[],handLimit:state.cardHandLimit||6,usingEventDie:state.dice.some(d=>!d.used&&['Event','Card Draw'].includes(d.symbol)),usingWarriors:state.expansions.includes('warriors')});}
 function warriorsFactionCounts(){const cards=(state.cards||[]).filter(c=>c.type==='faction');return warriorsFactionDefs.map(name=>{const inHand=cards.filter(c=>c.faction===name),onTable=state.cardDecks?.table?.filter(c=>c.faction===name)||[],w=state.warriors?.factions?.[name]||{};return {name,inPlay:!!w.inPlay,eligible:!!w.eligible,preferredCardCount:inHand.filter(c=>c.preferred).length+(state.cardDecks?onTable.filter(c=>CE().pref(c,state.strategy)===true).length:Number(w.preferredCardsInPlay||0)),totalCardCount:inHand.length+(state.cardDecks?onTable.length:Number(w.cardsInPlay||0))};});}
-function warriorsFactionContext(die=null){return {factionCards:(state.cards||[]).filter(c=>c.type==='faction').map(c=>({...c,playable:eventCardPlayable(c,die),preferred:state.cardDecks?cardPriority(c):c.preferred})),blackSailsOnTable:state.cardDecks?state.cardDecks.table.some(c=>c.id==='warriors:faction:3'):!!state.warriors?.blackSailsOnTable,corsairsInPlay:!!state.warriors?.factions?.['Corsairs of Umbar']?.inPlay,corsairsCanMoveToSiege:!!state.warriors?.corsairsCanMoveToSiege,handCount:state.cardDecks?CE().hand(state,'faction').length:(state.cards||[]).length,handLimit:state.cardDecks?4:Number(state.cardHandLimit)||6,factions:warriorsFactionCounts()};}
+function warriorsFactionContext(die=null){return {factionCards:(state.cards||[]).filter(c=>c.type==='faction').map(c=>({...c,playable:eventCardPlayable(c,die),preferred:state.cardDecks?cardPriority(c):c.preferred})),blackSailsOnTable:state.cardDecks?state.cardDecks.table.some(c=>c.id==='warriors:faction:3'):!!state.warriors?.blackSailsOnTable,corsairsInPlay:!!state.warriors?.factions?.['Corsairs of Umbar']?.inPlay,corsairsCanMoveToSiege:!!state.warriors?.corsairsCanMoveToSiege&&!choiceRejected({action:'move-corsairs'},'Faction'),handCount:state.cardDecks?CE().hand(state,'faction').length:(state.cards||[]).length,handLimit:state.cardDecks?4:Number(state.cardHandLimit)||6,factions:warriorsFactionCounts().map(f=>({...f,eligible:f.eligible&&!choiceRejected({action:'bring-faction-into-play',faction:f.name},'Faction')}))};}
 function stage5FactionFlow(modeOverride=null,selectedDie=null){
  if(!state.expansions.includes('warriors'))return {flowchart:'Faction',reasonCode:'not-enabled',status:'none',reason:'Warriors of Middle-earth is not enabled.'};
  const die=selectedDie||state.dice.find(d=>!d.used&&!d.discarded&&d.kind==='faction'),sym=String(die?.symbol||'');
@@ -782,7 +864,7 @@ function stage5NextRecommendation(){
  const playableMusterStrategy=cards.some(c=>c.type==='muster'&&eventCardPlayable(c,musterDie)&&(state.cardDecks?cardPriority(c):c.preferred));
  const playableCharacter=playableCharacterCards.length>0;
  const eventAction=flows.Event?.status==='recommended'?flows.Event:null;
- const mobileAdjacent=!!flows.Character?.armyId&&areAdjacentRegions(flows.Character.origin,flows.Character.target);
+ const mobileAdjacent=!!flows.Character?.armyId&&areAdjacentRegions(flows.Character.origin,flows.Character.strategicTarget||flows.Character.target);
  const musterMinion=flows.Muster?.reasonCode==='recruit-minion';
  const witchKingAction=available.some(isCharacterMoveDie)?stage5WitchKingPlacement():null;
  const army3Action=flows.Army?.status==='recommended'&&['mobile-toward-target','any-army','adjacent-target'].includes(flows.Army.reasonCode)?flows.Army:null;
@@ -829,11 +911,11 @@ function stage5NextRecommendation(){
   const choice=QuellerEngine.selectStrategyPhase5({strategy,c:candidates});
   if(!choice.flow){
    const balrog=available.find(d=>d.kind==='lesser-balrog'&&d.symbol==='Use Balrog');
-   if(balrog&&state.lords?.balrog?.status==='in-play'&&!state.lords.balrog.active)return {flow:'Character',die:{selectedDieId:balrog.id,selectedSymbol:balrog.symbol,selectedKind:balrog.kind},action:{status:'recommended',action:'activate-balrog',label:'Activate the Balrog',reason:'Turn the Balrog to its active side; it can now move as a Level 2 non-flying Minion.'},basis:'Resolve the recorded Use Balrog result.',reasonCode:'balrog-activation'};
+   if(balrog&&state.lords?.balrog?.status==='in-play'&&!state.lords.balrog.active&&!choiceRejected({action:'activate-balrog'},'Character'))return {flow:'Character',die:{selectedDieId:balrog.id,selectedSymbol:balrog.symbol,selectedKind:balrog.kind},action:{status:'recommended',action:'activate-balrog',label:'Activate the Balrog',reason:'Turn the Balrog to its active side; it can now move as a Level 2 non-flying Minion.'},basis:'Resolve the recorded Use Balrog result.',reasonCode:'balrog-activation'};
    return {flow:null,die:null,action:null,basis:choice.reason};
   }
   const key=branches[choice.reasonCode],action=candidates[key];
-  if(!action||!['recommended','needs-check'].includes(action.status)){if(!key)break;candidates[key]=null;continue;}
+  if(!action||choiceRejected(action,choice.flow)||!['recommended','needs-check'].includes(action.status)){if(!key)break;candidates[key]=null;continue;}
   const chosen=action.dieId&&available.find(d=>d.id===action.dieId);
   const fd=choice.flow==='Faction'&&!chosen?factionDieForAction(action.action):null;
   const die=chosen||fd?{selectedDieId:(chosen||fd).id,selectedSymbol:(chosen||fd).symbol,selectedKind:(chosen||fd).kind}:choice.flow==='Muster'?musterDieDecision(action.musterMode==='chieftain'?'chieftain':'normal'):choice.flow==='Faction'?{selectedDieId:null}:QuellerEngine.selectNextActionDie({availableDice:available,requestedFlowchart:choice.flow});
@@ -846,14 +928,14 @@ function stage5NextRecommendation(){
 
 function safeStage5FlowchartHTML(){try{return stage5FlowchartHTML();}catch(err){console.error('Stage 5 render failed:',err);return `<section class="panel stage5-panel"><p class="eyebrow">QUELLER v3.2</p><h3>Recommendation unavailable</h3><div class="notice warning">Recommendation unavailable. Check your board and dice, then retry.</div></section>`;}}
 function stage5FlowchartHTML(){return recommendedActionHTML(primaryActionAllowed()?stage5NextRecommendation():null);}
-let recommendedDraft=null, shownPrimaryAction=null;
+let recommendedDraft=null, shownPrimaryAction=null, shadowOverride=null;
 function primaryActionAllowed(){
  return state.phase==='shadow-actions'&&!state.activeBattle&&!state.pendingRecommendedPhysical&&!managedCardsBlocked()&&!XE()?.pendingAttempt(state);
 }
 function primaryActionKey(r){
  if(!r?.die||!r.action)return '';
  const a=r.action,d=state.dice.find(x=>x.id===r.die.selectedDieId),army=state.armies.find(x=>x.id===a.armyId);
- return JSON.stringify([state.turn,state.phase,r.flow,r.reasonCode,d?.id,d?.symbol,d?.kind,d?.armyMovesUsed||0,a.action,a.armyId,a.placementArmyId,a.cardId,a.deck,a.field,a.selectionMode,a.musterMode,a.musterPlan,a.faction,a.origin,a.target,a.nextRegion,a.label,army?.units,army?.attachedCharacters]);
+ return JSON.stringify([state.turn,state.phase,r.flow,r.reasonCode,d?.id,d?.symbol,d?.kind,d?.armyMovesUsed||0,a.action,a.armyId,a.placementArmyId,a.cardId,a.deck,a.field,a.selectionMode,a.musterMode,a.musterPlan,a.faction,a.origin,a.target,a.strategicTarget,a.nextRegion,a.label,army?.units,army?.attachedCharacters]);
 }
 function primaryActionType(r){
  const a=r.action;
@@ -871,23 +953,91 @@ function primaryActionDescription(r){
   if(m?.action==='split-move')return 'Leave '+(m.splitDecision?.leave?.regular||0)+' Regular / '+(m.splitDecision?.leave?.elite||0)+' Elite; move '+(m.splitDecision?.movingUnits?.regular||0)+' Regular / '+(m.splitDecision?.movingUnits?.elite||0)+' Elite with attached leadership.';
   return 'Move the selected army, including attached leadership, to '+a.nextRegion+'.';
  }
- if(kind==='attack')return 'Use the army at '+a.origin+' to attack '+a.target+'. Resolve combat physically; Queller assists with card selection.';
+ if(kind==='attack')return 'Use the army at '+a.origin+' to attack '+a.target+'. '+(a.blockingAttack?'This opens a shorter route toward '+a.strategicTarget+' if the battle succeeds. ':'')+'Resolve combat physically; Queller assists with card selection.';
  if(kind==='end')return 'The first movement is recorded. End this action without making another move.';
  if(a.action==='activate-balrog')return a.reason;
  if(kind==='physical'&&a.reasonCode==='witch-king-placement')return a.placementArmyId?'Move the Witch-king to the selected army at '+a.target+'. Verify placement priority and travel legality. Record any further Nazgûl movements physically; Queller will attach the Witch-king automatically.':'Choose the Witch-king’s legal placement using his placement priorities, then record him and any repositioned Nazgûl. The destination still needs a physical decision.';
  if(kind==='physical')return 'Resolve this specific action on the physical board and reconcile any changes before confirming the die.';
  return a.reason||'';
 }
+function overrideDice(army=null){
+ const partial=state.dice.find(d=>!d.used&&!d.discarded&&Number(d.armyMovesUsed||0)>0);
+ const result=[];
+ for(const d of state.dice){
+  if(!QuellerEngine.countUnusedActionDice([d])||partial&&d!==partial||d.committedAction&&!Number(d.armyMovesUsed||0))continue;
+  if(isArmyMoveDie(d)&&(!army||!(d.movedArmyIds||[]).includes(army.id)&&(!d.armyMovesUsed||d.movedArmyIds?.length)))result.push({id:d.id,flow:'Army',d});
+  if(!partial&&isCharacterMoveDie(d)&&(!army||quellerArmyRecordProfile(army)?.knownLeadership>0))result.push({id:d.id,flow:'Character',d});
+ }
+ return result;
+}
+function overrideAvailable(){return primaryActionAllowed()&&overrideDice().length>0&&state.armies.some(a=>a.side==='shadow'&&fpArmyUnits(a)>0&&overrideDice(a).length);}
+function overrideButton(id='override-shadow-move'){return overrideAvailable()?'<button class="secondary full override-move" id="'+id+'">Choose a different move / attack</button>':'';}
+function openShadowOverride(armyId=null,dieId=null,flow=null){
+ if(!overrideAvailable())return;
+ const a=state.armies.find(x=>x.id===armyId&&x.side==='shadow'&&fpArmyUnits(x)>0&&overrideDice(x).length);
+ const choices=overrideDice(a||null),selected=choices.find(x=>x.id===dieId&&(!flow||x.flow===flow))||choices[0];
+ shadowOverride={armyId:a?.id||null,destination:null,dieId:selected?.id,flow:selected?.flow,turn:state.turn,scope:choiceScope()};mapMoveArmyId=null;recommendedDraft=null;modal='shadow-movement-override';render();
+}
+function overrideDestination(a,d,flow,to){
+ if(!a||!d||!areAdjacentRegions(a.region,to))return {ok:false,reason:'Choose an adjacent destination.'};
+ const occupants=state.armies.filter(x=>x.id!==a.id&&x.region===to);
+ if(occupants.some(x=>x.side==='free-peoples')){
+  if(d.armyMovesUsed||d.committedAction)return {ok:false,attack:true,reason:'An attack needs a fresh die.'};
+  return {ok:true,attack:true};
+ }
+ return QuellerEngine.validateArmyArrival({army:a,occupants,movingUnits:a.units,fromSiege:state.regionStatus?.[a.region]?.siege,toSiege:state.regionStatus?.[to]?.siege,movedIds:d.movedArmyIds||[],priorMoves:d.armyMovesUsed});
+}
+function overrideMap(a,options,selected){
+ // The supplied board artwork is reused; zoom to the selected source and neighbours.
+ const W=525.82562,H=420.50781,rs=[a.region,...options.map(x=>x.name)].map(mapRegion).filter(Boolean);
+ const xs=rs.map(r=>r.x),ys=rs.map(r=>r.y),w=Math.min(W,Math.max(155,Math.max(...xs)-Math.min(...xs)+55)),h=Math.min(H,Math.max(125,Math.max(...ys)-Math.min(...ys)+55)),x=Math.max(0,Math.min(W-w,(Math.min(...xs)+Math.max(...xs)-w)/2)),y=Math.max(0,Math.min(H-h,(Math.min(...ys)+Math.max(...ys)-h)/2));
+ const style=r=>'left:'+((r.x-x)/w*100)+'%;top:'+((r.y-y)/h*100)+'%';
+ return '<div class="fp-map-view" style="aspect-ratio:'+w+'/'+h+'"><img src="board-map.jpg" alt="Adjacent regions" style="position:absolute;max-width:none;width:'+(W/w*100)+'%;height:'+(H/h*100)+'%;left:'+(-x/w*100)+'%;top:'+(-y/h*100)+'%"><span class="fp-map-army enemy origin" style="'+style(mapRegion(a.region))+'">'+fpArmyUnits(a)+'</span>'+options.map((t,i)=>'<button type="button" id="override-map-'+i+'" class="fp-map-target '+(selected===t.name?'picked ':'')+(t.attack?'attack-destination':'')+'" style="'+style(mapRegion(t.name))+'" aria-label="'+esc((t.attack?'Attack ':'Move to ')+t.name)+'" '+(!t.ok?'disabled':'')+'>'+(t.ok?'<span class="locator-target fp-destination-pulse" aria-hidden="true">'+(t.attack?'⚔':'')+'</span>':'<span class="fp-destination-blocked">×</span>')+'</button>').join('')+'</div>';
+}
+function overrideContext(){
+ const p=shadowOverride;if(!p)return {};
+ const armies=state.armies.filter(x=>x.side==='shadow'&&fpArmyUnits(x)>0&&overrideDice(x).length),a=armies.find(x=>x.id===p.armyId),choices=overrideDice(a||null),selected=choices.find(x=>x.id===p.dieId&&x.flow===p.flow),d=selected?.d;
+ const options=a&&d?(mapAdjacency[a.region]||[]).map(name=>({name,...overrideDestination(a,d,p.flow,name)})):[];
+ return {p,armies,a,choices,d,options,choice:options.find(x=>x.name===p.destination&&x.ok)};
+}
+function shadowOverrideHTML(){
+ const {p,armies,a,choices,d,options,choice}=overrideContext();if(!p)return '';
+ const tile=(id,selected,body,disabled=false)=>'<button type="button" id="'+id+'" class="override-tile '+(selected?'selected':'')+'" '+(disabled?'disabled':'')+'>'+body+'</button>';
+ const sourceTiles=armies.map((b,i)=>tile('override-army-'+i,b.id===p.armyId,'<strong>'+esc(b.region)+'</strong><small>'+fpArmyUnits(b)+' Army units</small>')).join('');
+ const diceTiles=choices.map((c,i)=>tile('override-die-'+i,c.id===p.dieId&&c.flow===p.flow,'<strong>'+dieGlyph(c.d.symbol)+' '+esc(c.d.symbol)+'</strong><small>'+c.flow+' action'+(c.d.armyMovesUsed?' · second movement':'')+'</small>')).join('');
+ const destTiles=options.map((o,i)=>tile('override-dest-'+i,o.name===p.destination,'<strong>'+(o.attack?'⚔ Attack ':'↗ ')+esc(o.name)+'</strong>'+(!o.ok?'<small>'+esc(o.reason)+'</small>':''),!o.ok)).join('');
+ return '<div class="modal-bg" id="modal-bg"><section class="modal override-modal"><div class="modal-head"><div><p class="eyebrow">SHADOW ACTION</p><h2>Choose move or attack</h2></div><button class="quiet" id="close">Close</button></div>'+
+ (a?'<div class="notice"><strong>'+esc(a.region)+'</strong> · '+fpArmyUnits(a)+' Army units <button class="secondary" id="override-change-army">Change army</button></div>':'<p>Select a Shadow army.</p><div class="override-grid">'+sourceTiles+'</div>')+
+ (a?'<div class="field"><span>Action die</span><div class="override-grid">'+diceTiles+'</div></div>':'')+
+ (a&&d?'<div class="field"><span>Adjacent destination</span><small>Gold rings: move · crossed swords: attack</small>'+overrideMap(a,options,p.destination)+'<div class="override-grid">'+destTiles+'</div></div>':'')+
+ (choice?'<div class="notice"><strong>'+esc(a.region)+' → '+esc(choice.name)+'</strong><p>'+(choice.attack?'Confirm the physical attack is legal and the army is aggressive. Resolve combat physically; the die is reserved until battle finishes.':'Confirm the physical movement is legal. The selected army and attached figures will be updated automatically.')+'</p></div>':'')+
+ '<button class="primary full" id="override-confirm" '+(!choice?'disabled':'')+'>'+(choice?.attack?'Yes — start battle':'Yes — apply move')+'</button><button class="quiet full" id="override-cancel">Cancel</button></section></div>';
+}
+function bindShadowOverride(){
+ const by=id=>document.getElementById(id),{p,armies,a,choices,d,options,choice}=overrideContext();
+ if(!p||modal!=='shadow-movement-override')return;
+ const on=(id,fn)=>{const el=by(id);if(el)el.onclick=()=>{if(by(id)!==el||modal!=='shadow-movement-override'||shadowOverride!==p||p.turn!==state.turn||p.scope!==choiceScope()||!primaryActionAllowed())return;fn();};};
+ on('override-change-army',()=>{p.armyId=null;p.destination=null;render();});
+ armies?.forEach((b,i)=>on('override-army-'+i,()=>{p.armyId=b.id;p.destination=null;const ds=overrideDice(b),select=ds.find(x=>x.id===p.dieId&&x.flow===p.flow)||ds[0];p.dieId=select?.id;p.flow=select?.flow;render();}));
+ choices?.forEach((c,i)=>on('override-die-'+i,()=>{p.dieId=c.id;p.flow=c.flow;p.destination=null;render();}));
+ options?.forEach((o,i)=>{const choose=()=>{if(!o.ok)return;p.destination=o.name;render();};on('override-dest-'+i,choose);on('override-map-'+i,choose);});
+ on('override-cancel',()=>{shadowOverride=null;modal=null;render();});
+ on('override-confirm',()=>{
+  const now=overrideContext();if(!now.choice||now.a?.id!==a?.id||now.d?.id!==d?.id||now.choice.name!==choice?.name||now.choice.attack!==choice.attack)return alert('The board or dice changed. Select the action again.');
+  if(now.choice.attack){const r=startShadowAttack(now.a,now.d,p.flow,now.choice.name,{label:'Manual attack '+now.choice.name,manualOverride:true});if(!r.ok)alert(r.reason);return;}
+  shadowOverride=null;modal=null;const r=applyRecommendedShadowMove(now.a,{action:'move',nextRegion:now.choice.name,manualOverride:true},now.d.id,p.flow);if(!r.ok){alert(r.reason);render();}
+ });
+}
 function recommendedActionHTML(r){
  shownPrimaryAction=null;
- if(!r?.die||!r.action||!primaryActionAllowed())return '<div class="notice"><strong>No automatic action available</strong><p>'+esc(r?.basis||'Finish the pending action first.')+'</p><small>Use an available die below only for a legal physical action.</small></div>';
+ if(!r?.die||!r.action||!primaryActionAllowed())return '<div class="notice"><strong>No automatic action available</strong><p>'+esc(r?.basis||'Finish the pending action first.')+'</p><small>Use an available die below only for a legal physical action.</small>'+resetSkippedHTML()+overrideButton()+'</div>';
  const d=state.dice.find(x=>x.id===r.die.selectedDieId),a=r.action,kind=primaryActionType(r),army=state.armies.find(x=>x.id===a.armyId);
  if(!d||!QuellerEngine.countUnusedActionDice([d]))return '';
  shownPrimaryAction={recommendation:r,key:primaryActionKey(r)};
  const label=a.label||a.reason||r.flow+' action',target=a.nextRegion||a.target;
  const detail=kind==='move'||kind==='attack'?'<div class="recommended-army"><span>'+esc(army?.region||a.origin)+'</span><b>→</b><span>'+esc(target)+'</span></div><small>'+esc(primaryActionDescription(r))+'</small>':'';
  const dieLabel=d.symbol+(Number(d.armyMovesUsed||0)>0?' · second movement / finish':'');
- return '<div class="recommended-action"><div class="recommended-heading"><span class="eyebrow">RECOMMENDED ACTION</span><span class="recommended-die">'+dieGlyph(d.symbol)+' '+esc(dieLabel)+'</span></div><h3>'+esc(label)+'</h3>'+detail+'<button class="primary full recommended-go" id="do-recommended-action">Do recommended action</button>'+(army?'<button class="secondary full" id="recommended-show-army">Show selected army on board</button>':'')+'<details><summary>Why this action?</summary><p>'+esc(r.basis)+'</p><p>'+esc(a.reason||'')+'</p></details></div>';
+ return '<div class="recommended-action"><div class="recommended-heading"><span class="eyebrow">RECOMMENDED ACTION</span><span class="recommended-die">'+dieGlyph(d.symbol)+' '+esc(dieLabel)+'</span></div><h3>'+esc(label)+'</h3>'+detail+'<button class="primary full recommended-go" id="do-recommended-action">Do recommended action</button>'+(choiceIdentity(a,r.flow)?skipButton('skip-recommended-action'):'')+resetSkippedHTML()+overrideButton()+(army?'<button class="secondary full" id="recommended-show-army">Show selected army on board</button>':'')+'<details><summary>Why this action?</summary><p>'+esc(r.basis)+'</p><p>'+esc(a.reason||'')+'</p></details></div>';
 }
 function recordPrimaryAction(a,d,type){
  (state.shadowActions||(state.shadowActions=[])).unshift({id:crypto.randomUUID(),turn:state.turn,type,dieId:d.id,dieSymbol:d.symbol,armyId:a.armyId,from:a.origin,to:a.nextRegion||a.target,summary:a.label||a.reason});
@@ -903,7 +1053,7 @@ function recommendedActionModalHTML(){
  const army=state.armies.find(x=>x.id===a.armyId),target=a.nextRegion||a.target;
  const route=army&&target?locatorMapHTML(a.origin||army.region,target,[a.origin||army.region,target]).replace(/^<button[^>]*>/,'<div class="locator-map">').replace(/<\/button>$/,'</div>'):'';
  const confirmLabel=kind==='attack'?'Yes — start battle':kind==='move'?'Yes — apply move':kind==='end'?'Yes — finish &amp; spend die':'Yes — resolved, spend die';
- return '<div class="modal-bg" id="modal-bg"><section class="modal"><div class="modal-head"><div><p class="eyebrow">SHADOW ACTION</p><h2>'+esc(a.label||r.flow+' action')+'</h2></div><button class="quiet" id="close">Close</button></div><div class="notice"><strong>'+esc(d?.symbol||r.die.selectedSymbol)+'</strong><p>'+esc(primaryActionDescription(r))+'</p></div>'+ (route?'<div class="recommended-route">'+route+'</div>':'')+(kind==='move'?'<p>Confirm that the physical move is legal and matches the board. The app will update the army automatically.</p>':kind==='attack'?'<p>Confirm the attack is legal. The die is reserved until the battle is finished.</p>':'')+(kind==='physical'?'<button class="secondary full" id="recommended-reconcile">Update recorded board / characters</button>':'')+'<button class="primary full" id="recommended-confirm">'+confirmLabel+'</button><button class="quiet full" id="recommended-cancel">No / return</button></section></div>';
+ return '<div class="modal-bg" id="modal-bg"><section class="modal"><div class="modal-head"><div><p class="eyebrow">SHADOW ACTION</p><h2>'+esc(a.label||r.flow+' action')+'</h2></div><button class="quiet" id="close">Close</button></div><div class="notice"><strong>'+esc(d?.symbol||r.die.selectedSymbol)+'</strong><p>'+esc(primaryActionDescription(r))+'</p></div>'+ (route?'<div class="recommended-route">'+route+'</div>':'')+(kind==='move'?'<p>Confirm that the physical move is legal and matches the board. The app will update the army automatically.</p>':kind==='attack'?'<p>Confirm the attack is legal. The die is reserved until the battle is finished.</p>':'')+(kind==='physical'?'<button class="secondary full" id="recommended-reconcile">Update recorded board / characters</button>':'')+'<button class="primary full" id="recommended-confirm">'+confirmLabel+'</button>'+(choiceIdentity(a,r.flow)?skipButton('skip-recommended-modal'):'')+((kind==='move'||kind==='attack'||kind==='end')?overrideButton('override-shadow-modal'):'')+'<button class="quiet full" id="recommended-cancel">No / return</button></section></div>';
 }
 function bindRecommendedAction(){
  const by=id=>document.getElementById(id),go=by('do-recommended-action'),shown=shownPrimaryAction;
@@ -930,7 +1080,12 @@ function bindRecommendedAction(){
   }
   recommendedDraft={recommendation:r,key:shown.key};modal='recommended-action';render();
  };
+ const openOverride=by('override-shadow-move');if(openOverride)openOverride.onclick=()=>{if(by('override-shadow-move')!==openOverride||modal)return;const r=shown?.recommendation;openShadowOverride(r?.action?.armyId,r?.die?.selectedDieId,r?.flow);};
+ const modalOverride=by('override-shadow-modal');if(modalOverride)modalOverride.onclick=()=>{if(by('override-shadow-modal')!==modalOverride||modal!=='recommended-action'||!recommendedDraft)return;const r=recommendedDraft.recommendation;openShadowOverride(r.action.armyId,r.die.selectedDieId,r.flow);};
  const show=by('recommended-show-army');if(show&&shown)show.onclick=()=>{if(by('recommended-show-army')!==show||!current(shown.recommendation))return;focusPrimaryArmy(shown.recommendation.action);tab='board';render();};
+ const skip=by('skip-recommended-action');if(skip&&shown)skip.onclick=()=>{if(by('skip-recommended-action')!==skip||modal||!current(shown.recommendation))return;nextChoice(shown.recommendation.action,shown.recommendation.flow);};
+ const reset=by('reset-skipped-choices');if(reset)reset.onclick=()=>{if(by('reset-skipped-choices')!==reset||modal||!primaryActionAllowed())return;delete state.skippedChoices;save();render();};
+ const skipModal=by('skip-recommended-modal'),skipDraft=recommendedDraft;if(skipModal&&skipDraft)skipModal.onclick=()=>{if(by('skip-recommended-modal')!==skipModal||modal!=='recommended-action'||recommendedDraft!==skipDraft||!current(skipDraft.recommendation))return;nextChoice(skipDraft.recommendation.action,skipDraft.recommendation.flow);};
  const cancel=by('recommended-cancel');if(cancel)cancel.onclick=()=>{if(by('recommended-cancel')!==cancel)return;recommendedDraft=null;modal=null;render();};
  const reconcile=by('recommended-reconcile');if(reconcile)reconcile.onclick=()=>{if(by('recommended-reconcile')!==reconcile||!recommendedDraft||!primaryActionAllowed())return;
   const r=recommendedDraft.recommendation;if(!current(r))return;
@@ -939,6 +1094,7 @@ function bindRecommendedAction(){
  };
  const pending=state.pendingRecommendedPhysical,finish=by('recommended-physical-finish'),abort=by('recommended-physical-cancel');
  if(finish&&pending)finish.onclick=()=>{if(by('recommended-physical-finish')!==finish||state.pendingRecommendedPhysical!==pending||state.phase!=='shadow-actions'||state.turn!==pending.turn)return;const die=state.dice.find(d=>d.id===pending.dieId&&d.symbol===pending.dieSymbol&&QuellerEngine.countUnusedActionDice([d])>0);if(!die)return alert('The reserved die is no longer available. Check the board and dice.');if(!confirm('Confirm the physical action is complete and all board changes are recorded?'))return;commitPhysicalRecommended(pending.action,die,pending.flow);};
+ const skipPhysical=by('skip-recommended-physical');if(skipPhysical&&pending)skipPhysical.onclick=()=>{if(by('skip-recommended-physical')!==skipPhysical||state.pendingRecommendedPhysical!==pending||pending.turn!==state.turn||state.phase!=='shadow-actions')return;if(!confirm('Confirm this action has not been performed, or undo all physical and recorded changes first. Continue without spending the reserved die?'))return;delete state.pendingRecommendedPhysical;if(!nextChoice(pending.action,pending.flow)){save();render();}};
  if(abort&&pending)abort.onclick=()=>{if(by('recommended-physical-cancel')!==abort||state.pendingRecommendedPhysical!==pending)return;if(!confirm('Cancel this action without spending the die? Undo any physical changes first.'))return;delete state.pendingRecommendedPhysical;save();render();};
  const yes=by('recommended-confirm'),draft=recommendedDraft;
  if(yes&&draft)yes.onclick=()=>{
@@ -951,21 +1107,23 @@ function bindRecommendedAction(){
    modal=null;recommendedDraft=null;const result=applyRecommendedShadowMove(army,m,d.id,r.flow);if(!result.ok){alert(result.reason);render();}return;
   }
   if(kind==='attack'){
-   if(!army||!areAdjacentRegions(army.region,a.target)||Number(d.armyMovesUsed||0)>0||!(r.flow==='Character'?isCharacterMoveDie(d):isArmyMoveDie(d)))return alert('Attack requires an adjacent target and an unused die.');
-   if(state.cardDecks&&CB()){
-    const b=CB().create(crypto.randomUUID());b.shadowAction={...a,dieId:d.id,dieSymbol:d.symbol};
-    // Only select an unambiguous field-battle context. Siege and sortie conditions are confirmed by the player.
-    const rs=state.regionStatus?.[a.target],origin=state.regionStatus?.[a.origin];
-    if((!rs?.siege||rs.siege==='none')&&(!origin?.siege||origin.siege==='none')&&rs?.settlementType!=='stronghold'&&rs?.stronghold!=='yes')b.context='attack-field';
-    state.activeBattle=b;modal=null;recommendedDraft=null;tab='turn';save();render();return;
-   }
-   return alert('Use the battle checklist, then confirm the die manually.');
+   const result=startShadowAttack(army,d,r.flow,a.target,a);if(!result.ok)alert(result.reason);return;
   }
   if(kind==='physical'){commitPhysicalRecommended(a,d,r.flow);return;}
   d.used=true;d.committedAction=kind==='end'?'army-move':r.flow.toLowerCase();recordPrimaryAction(a,d,kind==='end'?'Finish Army action':r.flow);modal=null;recommendedDraft=null;routeAfterShadowAction();
  };
 }
 
+function startShadowAttack(army,d,flow,destination,action={}){
+ if(!primaryActionAllowed()||!army||army.side!=='shadow'||!d||!QuellerEngine.countUnusedActionDice([d])||d.committedAction||M().partial(state)||!(flow==='Character'?isCharacterMoveDie(d):isArmyMoveDie(d))||!areAdjacentRegions(army.region,destination)||!state.armies.some(x=>x.side==='free-peoples'&&x.region===destination))return {ok:false,reason:'Attack requires an adjacent enemy army and one unused compatible die.'};
+ if(fpArmyUnits(army)<1||flow==='Character'&&!(quellerArmyRecordProfile(army)?.knownLeadership>0))return {ok:false,reason:'Attack requires Army units and, for a Character die, leadership.'};
+ if(!state.cardDecks||!CB())return {ok:false,reason:'The combat assistant is not available.'};
+ const b=CB().create(crypto.randomUUID());
+ b.shadowAction={...action,action:'attack',armyId:army.id,origin:army.region,target:destination,nextRegion:destination,dieId:d.id,dieSymbol:d.symbol};
+ const rs=state.regionStatus?.[destination],origin=state.regionStatus?.[army.region];
+ if((!rs?.siege||rs.siege==='none')&&(!origin?.siege||origin.siege==='none')&&rs?.settlementType!=='stronghold'&&rs?.stronghold!=='yes')b.context='attack-field';
+ state.activeBattle=b;modal=null;recommendedDraft=null;shadowOverride=null;tab='turn';save();render();return {ok:true};
+}
 function commitPhysicalRecommended(a,d,flow){
  if(a.placementArmyId&&a.characterName==='Witch-king'){
   const destination=state.armies.find(x=>x.id===a.placementArmyId&&x.side==='shadow'&&x.region===a.target),c=state.characters?.['Witch-king'];
@@ -981,9 +1139,9 @@ function commitPhysicalRecommended(a,d,flow){
 }
 function pendingRecommendedPhysicalHTML(){
  const p=state.pendingRecommendedPhysical;
- return '<section class="panel recommended-action"><p class="eyebrow">ACTION IN PROGRESS</p><h2>'+esc(p.action.label||p.flow+' action')+'</h2><p>'+esc(p.dieSymbol)+' die reserved. Update the physical and recorded board, then finish.</p><button class="secondary full" data-tab="board">Open board</button><button class="secondary full" data-tab="characters">Update characters</button><button class="primary full" id="recommended-physical-finish">Yes — resolved, spend die</button><button class="quiet full" id="recommended-physical-cancel">Cancel action</button></section>';
+ return '<section class="panel recommended-action"><p class="eyebrow">ACTION IN PROGRESS</p><h2>'+esc(p.action.label||p.flow+' action')+'</h2><p>'+esc(p.dieSymbol)+' die reserved. Update the physical and recorded board, then finish.</p><button class="secondary full" data-tab="board">Open board</button><button class="secondary full" data-tab="characters">Update characters</button><button class="primary full" id="recommended-physical-finish">Yes — resolved, spend die</button>'+skipButton('skip-recommended-physical')+'<button class="quiet full" id="recommended-physical-cancel">Cancel action</button></section>';
 }
-function decisionCardHTML(){if(state.activeBattle?.combatVersion===1||state.phase!=='shadow-actions'||managedCardsBlocked()||XE()?.pendingAttempt(state))return '';const available=state.dice.filter(d=>!d.used);const selectedArmy=mapSelectedArmy?state.armies.find(a=>a.id===mapSelectedArmy):null;const pending=available.length>0;const target=selectedArmy&&selectedArmy.side==='shadow'?quellerTargetSelection(selectedArmy):null;const move=target?.target?movementEvaluation(selectedArmy,target):null;const locator=target?.target?locatorMapHTML(selectedArmy?.region,target.target.region,move?.path||[]):'';const moveLine=(move?.status==='ready'||move?.status==='needs-check'||move?.status==='split-required')?`<div class="movement-summary"><span>${move.action==='attack'?'NEXT ACTION':move.action==='split-move'?'SPLIT + MOVE':'NEXT MOVE'}</span><b>${move.action==='attack'?`Attack ${esc(move.target)}`:move.action==='split-move'?`Split at ${esc(selectedArmy.region)}, then → ${esc(move.nextRegion)}`:`${esc(selectedArmy.region)} → ${esc(move.nextRegion)}`}</b><small>${move.action==='split-move'?esc(move.reason):`${move.distance} region${move.distance===1?'':'s'} to target · shortest clear route`}</small></div>`:move?.status==='threat-blocked'?`<div class="movement-summary"><span>HOLD</span><b>Do not make this move</b><small>${esc(move.reason)}</small></div>`:'';return `<section class="decision-card"><div class="decision-badge">SELECTED ARMY ROUTE</div><div class="decision-hero"><div class="decision-copy"><div class="decision-title">${pending?(target?.target?`Target: ${esc(target.target.region)}`:'Target selection ready'):'No Shadow action remaining'}</div><p>${pending?(target?.target?esc(target.reason):esc(target?.reason||'Select a Shadow army with sufficient board-state information to evaluate Queller target priorities.')):'The current Shadow action sequence is complete.'}</p>${moveLine}</div>${locator}</div>${selectedArmy?`<div class="decision-context"><span>Selected army</span><b>${esc(selectedArmy.region)} · Shadow</b></div>`:''}${target?.target?`<div class="target-summary"><div><span>Priority</span><b>#${target.target.priority}</b></div><div><span>Distance</span><b>${target.target.distance}</b></div><div><span>Type</span><b>${esc(target.target.label)}</b></div></div>`:''}<div class="decision-actions">${selectedArmy&&move&&armyMoveDie()&&['move','split-move'].includes(move.action)&&['ready','needs-check','split-required'].includes(move.status)?`<button class="primary" data-execute-shadow-move="${selectedArmy.id}">${move.action==='split-move'?'Apply split + move':'Spend Army die & move'}</button>`:''}<button class="secondary" data-focus-region="${target?.target?esc(target.target.region):''}">Open board</button>${selectedArmy?`<button class="quiet" data-edit-army="${selectedArmy.id}">Inspect army</button>`:''}</div>${move?`<details><summary>Movement evaluation</summary><p>${esc(move.reason)}</p>${move.path?`<p><strong>Route:</strong> ${move.path.map(esc).join(' → ')}</p>`:''}${move.warnings?.length?move.warnings.map(w=>`<p class="muted">⚠ ${esc(w)}</p>`).join(''):''}${move.splitDecision?.status==='recommended'?`<p><strong>Split:</strong> leave ${move.splitDecision.leave.regular||0} Regular / ${move.splitDecision.leave.elite||0} Elite; move ${move.splitDecision.movingUnits.regular||0} Regular / ${move.splitDecision.movingUnits.elite||0} Elite. Attached leaders and characters stay with the moving force.</p>`:''}</details>`:''}<details><summary>Why this target?</summary><p>${esc(target?.detail||'Target selection requires a Shadow army and the relevant settlement/board-state information. The engine uses Queller priority order before shortest-distance tie breaking.')}</p></details></section>`}
+function decisionCardHTML(){if(state.activeBattle?.combatVersion===1||state.phase!=='shadow-actions'||managedCardsBlocked()||XE()?.pendingAttempt(state))return '';const available=state.dice.filter(d=>!d.used);const selectedArmy=mapSelectedArmy?state.armies.find(a=>a.id===mapSelectedArmy):null;const pending=available.length>0;const target=selectedArmy&&selectedArmy.side==='shadow'?quellerTargetSelection(selectedArmy):null;const move=target?.target?movementEvaluation(selectedArmy,target):null;const locator=target?.target?locatorMapHTML(selectedArmy?.region,target.target.region,move?.path||[]):'';const moveLine=(move?.status==='ready'||move?.status==='needs-check'||move?.status==='split-required')?`<div class="movement-summary"><span>${move.action==='attack'?'NEXT ACTION':move.action==='split-move'?'SPLIT + MOVE':'NEXT MOVE'}</span><b>${move.action==='attack'?`Attack ${esc(move.nextRegion)}`:move.action==='split-move'?`Split at ${esc(selectedArmy.region)}, then → ${esc(move.nextRegion)}`:`${esc(selectedArmy.region)} → ${esc(move.nextRegion)}`}</b><small>${(move.action==='split-move'||move.blockingAttack)?esc(move.reason):`${move.distance} region${move.distance===1?'':'s'} to target · shortest clear route`}</small></div>`:move?.status==='threat-blocked'?`<div class="movement-summary"><span>HOLD</span><b>Do not make this move</b><small>${esc(move.reason)}</small></div>`:'';return `<section class="decision-card"><div class="decision-badge">SELECTED ARMY ROUTE</div><div class="decision-hero"><div class="decision-copy"><div class="decision-title">${pending?(target?.target?`Target: ${esc(target.target.region)}`:'Target selection ready'):'No Shadow action remaining'}</div><p>${pending?(target?.target?esc(target.reason):esc(target?.reason||'Select a Shadow army with sufficient board-state information to evaluate Queller target priorities.')):'The current Shadow action sequence is complete.'}</p>${moveLine}</div>${locator}</div>${selectedArmy?`<div class="decision-context"><span>Selected army</span><b>${esc(selectedArmy.region)} · Shadow</b></div>`:''}${target?.target?`<div class="target-summary"><div><span>Priority</span><b>#${target.target.priority}</b></div><div><span>Distance</span><b>${target.target.distance}</b></div><div><span>Type</span><b>${esc(target.target.label)}</b></div></div>`:''}<div class="decision-actions">${selectedArmy&&move&&armyMoveDie()&&['move','split-move'].includes(move.action)&&['ready','needs-check','split-required'].includes(move.status)?`<button class="primary" data-execute-shadow-move="${selectedArmy.id}">${move.action==='split-move'?'Apply split + move':'Spend Army die & move'}</button>`:''}<button class="secondary" data-focus-region="${target?.target?esc(target.target.region):''}">Open board</button>${selectedArmy?`<button class="quiet" data-edit-army="${selectedArmy.id}">Inspect army</button>`:''}</div>${move?`<details><summary>Movement evaluation</summary><p>${esc(move.reason)}</p>${move.path?`<p><strong>Route:</strong> ${move.path.map(esc).join(' → ')}</p>`:''}${move.warnings?.length?move.warnings.map(w=>`<p class="muted">⚠ ${esc(w)}</p>`).join(''):''}${move.splitDecision?.status==='recommended'?`<p><strong>Split:</strong> leave ${move.splitDecision.leave.regular||0} Regular / ${move.splitDecision.leave.elite||0} Elite; move ${move.splitDecision.movingUnits.regular||0} Regular / ${move.splitDecision.movingUnits.elite||0} Elite. Attached leaders and characters stay with the moving force.</p>`:''}</details>`:''}<details><summary>Why this target?</summary><p>${esc(target?.detail||'Target selection requires a Shadow army and the relevant settlement/board-state information. The engine uses Queller priority order before shortest-distance tie breaking.')}</p></details></section>`}
 
 
 function kingsCorruptionEligibility(){
@@ -1039,14 +1197,14 @@ function kingsRecommendChieftain(){
  const fellowshipKnown=state.fellowship?.revealed&&state.fellowship.location&&state.fellowship.location!=='Mordor Track';
  const ugluk=e.candidates.find(c=>c.name==='Ugluk');
  if(ugluk&&fellowshipKnown){
-  const adjacent=ugluk.armies.filter(a=>(mapAdjacency[a.region]||[]).includes(state.fellowship.location));
+  const adjacent=ugluk.armies.filter(a=>(mapAdjacency[a.region]||[]).includes(state.fellowship.location)&&!choiceRejected({mode:'chieftain',name:'Ugluk',armyId:a.id},'Muster'));
   if(adjacent.length){
    const ranked=adjacent.map(kingsMilitaryPlacementScore).sort((a,b)=>b.score-a.score);
    return {status:e.action.available?'recommended':'waiting-die',name:'Ugluk',display:'Uglúk',region:ranked[0].army.region,armyId:ranked[0].army.id,reason:`Uglúk takes priority because an eligible Isengard army in ${ranked[0].army.region} is adjacent to the revealed Fellowship in ${state.fellowship.location}, making his Hunt ability immediately relevant.`,basis:'hunt',action:e.action,candidates:e.candidates};
   }
  }
  const ranked=[];
- for(const c of e.candidates)for(const a of c.armies){const m=kingsMilitaryPlacementScore(a);ranked.push({...m,name:c.name,display:c.def.label});}
+ for(const c of e.candidates)for(const a of c.armies){if(choiceRejected({mode:'chieftain',name:c.name,armyId:a.id},'Muster'))continue;const m=kingsMilitaryPlacementScore(a);ranked.push({...m,name:c.name,display:c.def.label});}
  ranked.sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name));
  if(!ranked.length)return {status:'none',reason:'Eligible Dark Chieftains have no legal placement army recorded.',action:e.action,candidates:e.candidates};
  const b=ranked[0],target=b.target?` Its army's current Queller target is ${b.target.region} (priority #${b.priority}, distance ${b.distance}).`:'';
@@ -1085,10 +1243,10 @@ function cardInitiativeLabel(c){return c.deck==='faction'?'No Combat half':Numbe
 function cardPriority(c){return CE().pref(c,state.strategy);}
 const EP=()=>window.EventPlayability;
 const ES=()=>window.EventSelection;
-function managedSelection(die,mode='auto'){return ES()?.evaluate(state,die,{mode,assess:c=>eventCardAssessment(c,die)})||null;}
+function managedSelection(die,mode='auto'){return ES()?.evaluate(state,die,{mode,assess:c=>eventCardAssessment(c,die),allowDraw:deck=>!choiceRejected({deck}),allowCorsairs:!choiceRejected({action:'move-corsairs'},'Faction')})||null;}
 function cardModalSelection(die){return managedSelection(die,recommendedCardMode?.dieId===die?.id&&modal==='card-action'?recommendedCardMode.mode:'auto');}
 function cardQuestion(die){const r=cardModalSelection(die);return r&&['check-card','check-priority','check-initiative','check-symbol'].includes(r.action)?r:null;}
-function eventCardAssessment(c,die=null){if(state.cardDecks&&EP())return EP().effective(state,c,die);return {status:c.playable===true?'ready':c.playable===false?'blocked':'needs-confirmation',reason:'Confirm all prerequisites and that the effect is useful.',verified:[]};}
+function eventCardAssessment(c,die=null){if(choiceRejected({cardId:c.id}))return {status:'blocked',reason:'Skipped for this action. Still in hand; reconsider after the next action or manually.',verified:[],manual:true};if(state.cardDecks&&EP())return EP().effective(state,c,die);return {status:c.playable===true?'ready':c.playable===false?'blocked':'needs-confirmation',reason:'Confirm all prerequisites and that the effect is useful.',verified:[]};}
 function eventCardPlayable(c,die=null){const a=eventCardAssessment(c,die);return a.status==='ready'?true:a.status==='blocked'?false:null;}
 function answerEventCard(c,die,value){if(state.cardDecks&&EP())return EP().answer(state,c,die,value);c.playable=value;return true;}
 function managedEventPreview(die){if(ES())return managedSelection(die);const pending=managedPendingLegality(die);return pending?{flowchart:'Event',status:'recommended',action:'check-card',label:'Check '+pending.name,reason:eventCardAssessment(pending,die).reason,cardId:pending.id}:managedCardFlow(die);}
@@ -1099,7 +1257,7 @@ function managedCardSort(pool){const ordinary=CE().hand(state,'ordinary'),factio
 function managedCardFlow(die=null){const d=state.cardDecks;if(!d)return null;if(ES())return cardModalSelection(die);const ordinary=CE().hand(state,'ordinary'),faction=CE().hand(state,'faction');const regularEvent=die?die.symbol==='Event'&&die.kind!=='faction':state.dice.some(x=>!x.used&&!x.discarded&&x.symbol==='Event');const cardDraw=die?die.symbol==='Card Draw':state.dice.some(x=>!x.used&&!x.discarded&&x.symbol==='Card Draw');const factionDraw=die?.kind==='faction'&&String(die.symbol).includes('Draw');const factionPlay=die?.kind==='faction'&&String(die.symbol).includes('Play');let allowed=die?(factionPlay?faction:regularEvent?state.cards:die.symbol==='Card Draw'||factionDraw?[]:ordinary.filter(c=>c.type&&String(die.symbol).toLowerCase().includes(c.type))):state.cards;
  const sorted=managedCardSort;
  const play=c=>({flowchart:'Event',status:'recommended',action:c.deck==='faction'?'play-faction-card':'play-card',cardId:c.id,cardName:c.name,label:'Play '+c.name,reason:'Queller Event priority; confirm the physical card is legal and has an effect.'});
- const draw=deck=>deck&&CE().canDraw(state,deck)?{flowchart:'Event',status:'recommended',action:deck==='faction'?'draw-faction-event':'draw-preferred-event',deck,label:'Draw '+cardDeckLabel(deck)+' card',reason:'Queller card-draw priority.'}:null;
+ const draw=deck=>deck&&!choiceRejected({deck})&&CE().canDraw(state,deck)?{flowchart:'Event',status:'recommended',action:deck==='faction'?'draw-faction-event':'draw-preferred-event',deck,label:'Draw '+cardDeckLabel(deck)+' card',reason:'Queller card-draw priority.'}:null;
  if(die?.kind==='faction'){const fr=stage5FactionFlow(factionPlay?'play-event':'draw-event',die);if(fr?.action==='move-corsairs')return {status:'none',reason:fr.reason};if(factionPlay&&fr?.action==='play-faction-card'){const card=state.cards.find(x=>x.id===fr.cardId);if(card&&eventCardPlayable(card,die)===true)return play(card);}}
  const preferred=sorted(allowed.filter(c=>eventCardPlayable(c,die)===true&&cardPriority(c)===true))[0];if(preferred)return play(preferred);
  if(factionPlay){const c=allowed.find(c=>eventCardPlayable(c,die)===true);if(c)return play(c);}
@@ -1203,7 +1361,7 @@ function tableBonusHTML(){
 function managedHandHTML(){const d=state.cardDecks,over=CE().overflow(state),bonus=TE()?.pending(state),required=d.pendingDraw?[d.pendingDraw.deck]:d.required.length?d.required:bonus&&!bonus.question?[bonus.deck]:[],deck=required[0]||cardPhysicalDeck;
  const group=(key,limit)=>{const cards=CE().hand(state,key),rank=CE().rank(state,key),recommended=over.some(x=>x.deck===key)?rank.cards[0]:null;return '<div class="section-head"><h3>'+cardDeckLabel(key)+' hand</h3><span class="pill">'+cards.length+'/'+limit+'</span></div>'+(recommended?'<div class="notice warning">'+(rank.complete?'Queller discard recommendation: ':'Provisional discard suggestion (some attributes unknown): ')+esc(recommended.name)+'</div>':'')+(cards.length?cards.map(c=>'<div class="managed-card"><button class="secondary managed-card-title" data-managed-card="'+esc(c.id)+'"><span>'+esc(cardDisplay(c))+'</span><small>'+esc(c.symbol||c.type||'Symbol unverified')+' · '+esc(cardInitiativeLabel(c))+(c.combatName?' · '+esc(c.combatName):'')+(c.faction?' · '+esc(c.faction):'')+' · '+(cardPriority(c)===true?'Preferred':cardPriority(c)===false?'Not preferred':'Preference unknown')+'</small></button>'+eventAssessmentHTML(c)+'<div class="managed-options">'+eventHandChoices(c)+'<button class="quiet" data-card-discard="'+esc(c.id)+'">'+(recommended?.id===c.id?'Discard suggested':'Discard')+'</button></div></div>').join(''):'<p class="muted">No cards in hand.</p>');};
  const options=d.catalog.filter(c=>c.deck===deck&&!state.cards.some(x=>x.id===c.id)&&!d.discarded.includes(c.id)&&!d.table.some(x=>x.id===c.id));
- const physical=d.mode==='physical'&&!bonus?.question?'<div class="panel inset"><h3>'+(bonus?'Record bonus draw':required.length?'Record required draw':'Record physical draw')+'</h3>'+(required.length?'<p class="notice">Next: '+cardDeckLabel(deck)+' deck. '+(bonus?'No additional action die is spent.':d.pendingDraw?'Action die will be spent only when recorded.':'Start-of-turn draw.')+'</p>':'<label class="field">Deck<select id="physical-deck">'+CE().decks.filter(k=>k!=='faction'||state.expansions.includes('warriors')).map(k=>'<option value="'+k+'" '+(k===deck?'selected':'')+'>'+cardDeckLabel(k)+'</option>').join('')+'</select></label>')+'<label class="field">Card identifier<select id="physical-card"><option value="">Select card</option>'+options.map(c=>'<option value="'+esc(c.id)+'">'+esc(cardDisplay(c))+'</option>').join('')+'</select></label><button class="primary full" id="physical-record">Confirm recorded draw</button>'+(d.pendingDraw?'<button class="quiet full" id="physical-cancel">Cancel pending action</button>':'')+(required.length?'<button class="quiet full" id="physical-empty">Deck is exhausted</button>':'')+'</div>':'';
+ const physical=d.mode==='physical'&&!bonus?.question?'<div class="panel inset"><h3>'+(bonus?'Record bonus draw':required.length?'Record required draw':'Record physical draw')+'</h3>'+(required.length?'<p class="notice">Next: '+cardDeckLabel(deck)+' deck. '+(bonus?'No additional action die is spent.':d.pendingDraw?'Action die will be spent only when recorded.':'Start-of-turn draw.')+'</p>':'<label class="field">Deck<select id="physical-deck">'+CE().decks.filter(k=>k!=='faction'||state.expansions.includes('warriors')).map(k=>'<option value="'+k+'" '+(k===deck?'selected':'')+'>'+cardDeckLabel(k)+'</option>').join('')+'</select></label>')+'<label class="field">Card identifier<select id="physical-card"><option value="">Select card</option>'+options.map(c=>'<option value="'+esc(c.id)+'">'+esc(cardDisplay(c))+'</option>').join('')+'</select></label><button class="primary full" id="physical-record">Confirm recorded draw</button>'+(d.pendingDraw?skipButton('skip-physical-draw')+'<button class="quiet full" id="physical-cancel">Cancel pending action</button>':'')+(required.length?'<button class="quiet full" id="physical-empty">Deck is exhausted</button>':'')+'</div>':'';
  return '<section class="panel"><div class="section-head"><div><p class="eyebrow">SHADOW DECKS</p><h2>Cards</h2></div><button class="quiet" id="back-to-turn">Turn</button></div>'+managedCardStatusHTML()+(d.mode==='physical'&&d.factionCycles>(d.factionCycleAcknowledged||0)?'<div class="notice"><strong>Faction deck renewed</strong><p>Shuffle the physical Faction discards to create the new deck before drawing again.</p><button class="primary full" id="physical-faction-shuffled">Yes, Faction discards shuffled</button></div>':'')+tableBonusHTML()+huntTileStatusHTML()+physical+tableEffectsHTML()+group('ordinary',6)+(state.expansions.includes('warriors')?group('faction',4):'')+'<details><summary>Discard pile · '+d.discarded.length+'</summary>'+d.discarded.map(id=>'<div class="item">'+esc(cardDisplay(d.catalog.find(c=>c.id===id)||{name:id}))+'</div>').join('')+'</details>'+tableHistoryHTML()+(d.mode==='virtual'?'<details><summary>Record an extra draw from a physical card effect</summary><p class="muted">Only if a resolved effect explicitly grants an extra draw. No action die spent here.</p><label class="field">Deck<select id="extra-card-deck">'+CE().decks.filter(k=>k!=='faction'||state.expansions.includes('warriors')).map(k=>'<option value="'+k+'">'+cardDeckLabel(k)+'</option>').join('')+'</select></label><button class="secondary full" id="extra-card-draw">Confirm extra draw</button></details>':'')+'</section>';
 }
 function managedPendingLegality(die){
@@ -1262,7 +1420,7 @@ function cardModalHTML(){const c=state.cards.find(x=>x.id===cardEditId),die=stat
  (c.deck==='faction'?'<label class="field">Faction role<select id="managed-role">'+['other','attack','move','muster'].map(x=>'<option value="'+x+'" '+(x===c.factionEffect?'selected':'')+'>'+x+'</option>').join('')+'</select></label><label class="field">Faction picture<select id="managed-faction"><option value="">None / unknown</option>'+warriorsFactionDefs.map(n=>'<option '+(n===c.faction?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label>':'')+
  '<button class="primary full" id="managed-save">Save details</button>';
 }
- else if(die){const r=managedCardFlow(die),card=state.cards.find(x=>x.id===r?.cardId),pending=managedPendingLegality(die),priorityQuestion=r?.action==='check-priority',detailsQuestion=['check-initiative','check-symbol'].includes(r?.action);body='<p class="notice"><strong>'+esc(die.symbol)+'</strong><br>'+esc(pending?'Check '+pending.name:r?.label||r?.reason||'No card action recommended')+'</p><button class="secondary full" id="check-managed-hand">View Shadow hand</button>'+(detailsQuestion?'<div class="notice">'+esc(r.reason)+'</div><button class="primary full" id="managed-priority-details">Card details</button>':pending?'<div class="notice"><strong>'+(priorityQuestion?'Check printed Event criterion':'Can Queller play '+esc(pending.name)+' now?')+'</strong><p>'+esc(ES()?r.reason:eventCardAssessment(pending,die).reason)+'</p>'+ (!priorityQuestion&&eventCardAssessment(pending,die).verified?.length?'<small>Verified: '+esc(eventCardAssessment(pending,die).verified.join(' · '))+'</small>':'')+(priorityQuestion?'':'<small>Confirm each effect is legal and useful, not equivalent to ordinary use of this die, and never a passive-army attack.</small>')+(ER()?cardEffectGuide(pending,die,false):'')+'<div class="managed-options"><button class="primary" id="managed-legal-yes">Yes</button><button class="secondary" id="managed-legal-no">No</button></div></div>':r?.status==='recommended'?(ER()&&card?'':'<p>'+esc(r.reason||'')+'</p>')+(card?(ER()?cardEffectGuide(card,die,!TE()?.spearEligible?.(state,die,card))+(card.onTable==null?'<label class="field">Printed disposition<select id="managed-destination"><option value="discard">Discard</option><option value="table">Keep on table</option></select></label>':'<input type="hidden" id="managed-destination" value="'+(card.onTable?'table':'discard')+'"><p class="muted">'+(card.onTable?'Keep card in play':'Discard after playing')+'</p>')+(TE()?.spearEligible?.(state,die,card)?'<p>Draw the Spear of Terror bonus first.</p>':''):'<label class="field">After playing the card<select id="managed-destination"><option value="discard" '+(card.onTable!==true?'selected':'')+'>Discard</option><option value="table" '+(card.onTable===true?'selected':'')+'>Keep on table</option></select></label><p class="muted">'+(TE()?.spearEligible?.(state,die,card)?'Draw the Spear of Terror bonus before resolving this card.':'Resolve the effect and update the board.')+'</p>'):'')+'<button class="primary full" id="managed-action-yes">'+(card?(TE()?.spearEligible?.(state,die,card)?'Commit card & draw bonus first':(ER()&&ER().model(state,card,die).kind==='manual'?'Commit card & resolve on board':'Confirm effect & spend die')):'Yes, draw — spend die')+'</button>'+(card&&ER()&&!TE()?.spearEligible?.(state,die,card)&&!['manual','tile','table','wound'].includes(ER().model(state,card,die).kind)?'<button class="secondary full" id="managed-resolve-board">Resolve on board instead</button>':''):'')+'<button class="quiet full" id="managed-action-no">No / return</button>';}
+ else if(die){const r=managedCardFlow(die),card=state.cards.find(x=>x.id===r?.cardId),pending=managedPendingLegality(die),priorityQuestion=r?.action==='check-priority',detailsQuestion=['check-initiative','check-symbol'].includes(r?.action);body='<p class="notice"><strong>'+esc(die.symbol)+'</strong><br>'+esc(pending?'Check '+pending.name:r?.label||r?.reason||'No card action recommended')+'</p><button class="secondary full" id="check-managed-hand">View Shadow hand</button>'+(detailsQuestion?'<div class="notice">'+esc(r.reason)+'</div><button class="primary full" id="managed-priority-details">Card details</button>':pending?'<div class="notice"><strong>'+(priorityQuestion?'Check printed Event criterion':'Can Queller play '+esc(pending.name)+' now?')+'</strong><p>'+esc(ES()?r.reason:eventCardAssessment(pending,die).reason)+'</p>'+ (!priorityQuestion&&eventCardAssessment(pending,die).verified?.length?'<small>Verified: '+esc(eventCardAssessment(pending,die).verified.join(' · '))+'</small>':'')+(priorityQuestion?'':'<small>Confirm each effect is legal and useful, not equivalent to ordinary use of this die, and never a passive-army attack.</small>')+(ER()?cardEffectGuide(pending,die,false):'')+'<div class="managed-options"><button class="primary" id="managed-legal-yes">Yes</button><button class="secondary" id="managed-legal-no">No</button></div></div>':r?.status==='recommended'?(ER()&&card?'':'<p>'+esc(r.reason||'')+'</p>')+(card?(ER()?cardEffectGuide(card,die,!TE()?.spearEligible?.(state,die,card))+(card.onTable==null?'<label class="field">Printed disposition<select id="managed-destination"><option value="discard">Discard</option><option value="table">Keep on table</option></select></label>':'<input type="hidden" id="managed-destination" value="'+(card.onTable?'table':'discard')+'"><p class="muted">'+(card.onTable?'Keep card in play':'Discard after playing')+'</p>')+(TE()?.spearEligible?.(state,die,card)?'<p>Draw the Spear of Terror bonus first.</p>':''):'<label class="field">After playing the card<select id="managed-destination"><option value="discard" '+(card.onTable!==true?'selected':'')+'>Discard</option><option value="table" '+(card.onTable===true?'selected':'')+'>Keep on table</option></select></label><p class="muted">'+(TE()?.spearEligible?.(state,die,card)?'Draw the Spear of Terror bonus before resolving this card.':'Resolve the effect and update the board.')+'</p>'):'')+'<button class="primary full" id="managed-action-yes">'+(card?(TE()?.spearEligible?.(state,die,card)?'Commit card & draw bonus first':(ER()&&ER().model(state,card,die).kind==='manual'?'Commit card & resolve on board':'Confirm effect & spend die')):'Yes, draw — spend die')+'</button>'+(card&&ER()&&!TE()?.spearEligible?.(state,die,card)&&!['manual','tile','table','wound'].includes(ER().model(state,card,die).kind)?'<button class="secondary full" id="managed-resolve-board">Resolve on board instead</button>':''):'')+(r?.status==='recommended'&&choiceIdentity(r,'Event')?skipButton('skip-managed-choice'):'')+'<button class="quiet full" id="managed-action-no">No / return</button>';}
  return '<div class="modal-bg" id="modal-bg"><section class="modal"><div class="modal-head"><div><p class="eyebrow">SHADOW CARDS</p><h2>'+ (modal==='card-edit'?'Card details':'Resolve card action')+'</h2></div><button class="quiet" id="close">Close</button></div>'+body+'</section></div>';
 }
 function cardActionAvailable(d){if(!d||state.pendingRecommendedPhysical||XE()?.pendingAttempt(state))return false;if(ES()&&ES().dieKind(d)==='none')return false;return state.activeBattle?.combatVersion!==1&&state.cardDecks&&!d.used&&!d.discarded&&!Number(d.armyMovesUsed||0)&&(d.symbol==='Event'||d.symbol==='Card Draw'||d.kind==='faction'&&/Draw|Play/.test(d.symbol)||['Army','Muster','Character','Army / Muster','Character / Muster','Army/Muster','Character/Muster','Muster/Army','Muster/Character'].includes(d.symbol));}
@@ -1289,14 +1447,16 @@ function bindManagedCards(){const by=id=>document.getElementById(id),d=state.car
  const bonusDraw=by('table-bonus-draw');on('table-bonus-draw',()=>{if(by('table-bonus-draw')!==bonusDraw||TE()?.pending(state)!==shownBonus)return;if(TE().performVirtual(state))cardAfterChange();});
  on('open-managed-hand',()=>{tab='cards';render();});on('back-to-turn',()=>{tab='turn';render();});on('check-managed-hand',()=>{modal=null;tab='cards';render();});on('managed-action-no',()=>{modal=null;render();});
  document.querySelectorAll('[data-managed-card]').forEach(b=>b.onclick=()=>{cardEditId=b.dataset.managedCard;modal='card-edit';render();});
- document.querySelectorAll('[data-card-legal]').forEach(b=>b.onclick=()=>{const c=state.cards.find(x=>x.id===b.dataset.cardLegal);if(c){if(b.dataset.legalValue==='clear'&&EP())EP().clear(c);else answerEventCard(c,null,b.dataset.legalValue==='yes');save();render();}});
+ document.querySelectorAll('[data-card-legal]').forEach(b=>b.onclick=()=>{const c=state.cards.find(x=>x.id===b.dataset.cardLegal);if(c){if(b.dataset.legalValue==='clear'&&EP()){clearSkippedChoice('card:'+c.id);EP().clear(c);}else answerEventCard(c,null,b.dataset.legalValue==='yes');save();render();}});
  document.querySelectorAll('[data-card-discard]').forEach(b=>b.onclick=()=>{const c=state.cards.find(x=>x.id===b.dataset.cardDiscard);if(c&&confirm('Discard '+c.name+'? '+(c.deck==='faction'?'Faction discards recycle when the deck is exhausted.':'This is permanent.'))){CE().move(state,c.id,'discard');cardAfterChange();}});
  document.querySelectorAll('[data-card-table-discard]').forEach(b=>b.onclick=()=>{if(d.table.some(x=>x.id===b.dataset.cardTableDiscard)&&confirm('Confirm the physical card has left play?')){CE().tableDiscard(state,b.dataset.cardTableDiscard);save();render();}});
  document.querySelectorAll('[data-managed-die]').forEach(b=>b.onclick=()=>{const die=state.dice.find(x=>x.id===b.dataset.managedDie);if(state.phase==='shadow-actions'&&die&&cardActionAvailable(die)&&!M().partial(state)&&!CE().overflow(state).length&&!d.pendingDraw){recommendedCardMode=null;cardDieId=die.id;modal='card-action';render();}});
  on('managed-save',()=>{const c=state.cards.find(x=>x.id===cardEditId);if(!c||modal!=='card-edit')return;const read=k=>by('managed-'+k)?.value;const bool=k=>read(k)===''||read(k)==null?null:read(k)==='true';c.symbol=read('type')||null;c.type=c.deck==='faction'?'faction':c.symbol;if(c.deck!=='faction'){c.initiative=read('initiative')===''?null:Number(read('initiative'));if(Number.isFinite(c.initiative))c.initiativeRange=null;}else c.initiative=null;for(const k of ['fellowshipRevealed','addsHuntTile','onTable'])c[k]=bool(k);if(c.deck==='faction'){c.faction=read('faction');c.factionEffect=read('role')||'other';}c.preferred=cardPriority(c);if(c.eventPriorityFacts){delete c.eventPriorityFacts.revealed;}if(EP())EP().clear(c);Object.assign(d.catalog.find(x=>x.id===c.id)||{},c,{playable:null,eventAssessment:null,combatPlayable:c.deck==='faction'?false:null});modal=null;save();render();});
  on('managed-priority-details',()=>{const die=state.dice.find(x=>x.id===cardDieId),q=cardQuestion(die);if(modal==='card-action'&&['check-initiative','check-symbol'].includes(q?.action)){cardEditId=q.cardId;modal='card-edit';render();}});
+ const skipCard=by('skip-managed-choice'),skipDie=state.dice.find(x=>x.id===cardDieId),skipAction=skipCard&&skipDie?managedCardFlow(skipDie):null;
+ on('skip-managed-choice',()=>{if(by('skip-managed-choice')!==skipCard||modal!=='card-action'||!primaryActionAllowed()||!skipDie||cardDieId!==skipDie.id||!cardActionAvailable(skipDie))return;const r=managedCardFlow(skipDie);if(choiceIdentity(r,'Event')!==choiceIdentity(skipAction,'Event')){render();return;}nextChoice(r,'Event');});
  const questionDie=state.dice.find(x=>x.id===cardDieId),shownQuestion=modal==='card-action'?managedPendingLegality(questionDie):null,questionSnapshot=shownQuestion&&EP()?EP().fingerprint(state,shownQuestion):null,shownQuestionDecision=shownQuestion&&ES()?cardQuestion(questionDie):null;
- for(const [id,value] of [['managed-legal-yes',true],['managed-legal-no',false]]){const button=by(id);on(id,()=>{if(by(id)!==button||modal!=='card-action')return;const die=state.dice.find(x=>x.id===cardDieId),card=managedPendingLegality(die);if(card){if(card.id!==shownQuestion?.id||die?.id!==questionDie?.id||EP()&&EP().fingerprint(state,card)!==questionSnapshot){render();return;}const q=ES()?cardQuestion(die):null;if(ES()&&(q?.action!==shownQuestionDecision?.action||q?.field!==shownQuestionDecision?.field)){render();return;}if(q?.action==='check-priority'){ES().recordFact(card,q.field,value);const master=d.catalog.find(x=>x.id===card.id);if(master)ES().recordFact(master,q.field,value);}else answerEventCard(card,die,value);save();render();}});}
+ for(const [id,value] of [['managed-legal-yes',true],['managed-legal-no',false]]){const button=by(id);on(id,()=>{if(by(id)!==button||modal!=='card-action')return;const die=state.dice.find(x=>x.id===cardDieId),card=managedPendingLegality(die);if(card){if(card.id!==shownQuestion?.id||die?.id!==questionDie?.id||EP()&&EP().fingerprint(state,card)!==questionSnapshot){render();return;}const q=ES()?cardQuestion(die):null;if(ES()&&(q?.action!==shownQuestionDecision?.action||q?.field!==shownQuestionDecision?.field)){render();return;}if(q?.action==='check-priority'){ES().recordFact(card,q.field,value);const master=d.catalog.find(x=>x.id===card.id);if(master)ES().recordFact(master,q.field,value);}else if(value)answerEventCard(card,die,true);else rejectChoice({cardId:card.id});save();render();}});}
  const actionButton=by('managed-action-yes'),shownDie=state.dice.find(x=>x.id===cardDieId),shownAction=actionButton&&shownDie?managedCardFlow(shownDie):null;
  const commitCardAction=(manual=false)=>{if(by('managed-action-yes')!==actionButton)return;const die=state.dice.find(x=>x.id===cardDieId);if(modal!=='card-action'||state.phase!=='shadow-actions'||!die||!cardActionAvailable(die)||M().partial(state)||managedCardsBlocked()||managedPendingLegality(die))return;const r=managedCardFlow(die);if(r?.status!=='recommended'||r.action!==shownAction?.action||r.cardId!==shownAction?.cardId||r.deck!==shownAction?.deck||die.id!==shownDie?.id){render();return;}if(r.cardId){const c=state.cards.find(x=>x.id===r.cardId);if(!c||eventCardPlayable(c,die)!==true)return;const spear=!!TE()?.spearEligible?.(state,die,c);let result=null;if(ER()&&!spear){result=ER().prepare(state,c,die,cardEffectAnswer(c,die,manual),()=>crypto.randomUUID());if(!result.ok)return alert(result.reason);}
  const hadPalantir=d.table.some(x=>x.id==='base:character:21');CE().move(state,c.id,ER()?effectDisposition(c):by('managed-destination')?.value==='table'?'table':'discard');if(c.id==='lords:character:28'){const t=d.table.find(t=>t.id===c.id);if(t)t.preEntryDice=state.dice.filter(x=>x.used).map(x=>x.id);}if(!result?.manual)TE()?.eventPlayed(state,die,c,hadPalantir);
@@ -1308,6 +1468,7 @@ function bindManagedCards(){const by=id=>document.getElementById(id),d=state.car
  on('physical-faction-shuffled',()=>{if(d.mode!=='physical')return;d.factionCycleAcknowledged=d.factionCycles;cardAfterChange();});
  on('physical-empty',()=>{const bonus=TE()?.pending(state),deck=d.pendingDraw?.deck||d.required[0]||bonus?.deck;if(!deck)return;if(deck==='faction'&&CE().canDraw(state,deck))return alert('Faction Event discards must be shuffled into a new deck when exhausted. Check the tracked hand and cards in play.');if(!confirm('Confirm '+cardDeckLabel(deck)+' deck has no available card?'))return;if(bonus&&!d.pendingDraw&&!d.required.length){if(TE().exhausted(state,bonus.origin))cardAfterChange();return;}if(deck!=='faction')d.physicalExhausted=[...new Set([...(d.physicalExhausted||[]),deck])];d.required=d.required.filter(x=>x!==deck);d.pendingDraw=null;save();render();});
  on('physical-cancel',()=>{if(d.pendingDraw&&confirm('Cancel the pending action without spending the die?')){d.pendingDraw=null;tab='turn';save();render();}});
+ const skipDraw=by('skip-physical-draw'),shownDraw=d.pendingDraw;on('skip-physical-draw',()=>{if(by('skip-physical-draw')!==skipDraw||!shownDraw||d.pendingDraw!==shownDraw||state.phase!=='shadow-actions')return;if(!confirm('Confirm no physical card was drawn. Continue without spending the die?'))return;d.pendingDraw=null;if(!nextChoice({deck:shownDraw.deck},'Event')){tab='turn';save();render();}});
  on('extra-card-draw',()=>{if(managedCardsBlocked()&&!state.cardDecks?.pendingEffect?.manual)return alert('Resolve the pending hand action first.');const deck=by('extra-card-deck').value;if(!CE().canDraw(state,deck))return alert('Deck exhausted.');if(confirm('Confirm a resolved effect grants this extra draw?')){CE().draw(state,deck,'Confirmed extra card effect');save();render();}});
 }
 
@@ -1378,17 +1539,17 @@ function combatHTML(){
   if(r.status==='stronghold')body+='<div class="notice"><strong>Should Shadow withdraw into the stronghold?</strong><p>Is the Shadow army’s Queller value at most the enemy army’s value, and does it contain fewer than eight Army units?</p>'+yn('combat-retreat-yes','combat-retreat-no')+'</div>';
   else if(r.status==='fp')body+='<div class="notice"><strong>Free Peoples chooses first</strong><p>Select and commit your own physical combat card, or decide not to use one, before revealing Queller’s choice.</p>'+yn('combat-fp-played','combat-fp-none','I played a card','I played no card')+'</div>';
   else if(r.status==='witch')body+='<div class="notice"><strong>Is the Witch-king participating in this battle?</strong>'+yn('combat-witch-yes','combat-witch-no')+'</div>';
-  else if(r.status==='legal')body+='<p class="eyebrow">'+esc(CB().label[r.branch])+'</p><div class="combat-card-preview"><p class="eyebrow">'+(rCard.source==='table'?'Card already in play':'Check combat effect')+'</p><h3>'+esc(rCard.combatName||rCard.name)+'</h3><p>'+combatCardTitle(rCard)+'</p><p>'+esc(combatInitiative(rCard))+'</p><p>'+esc(rCard.hint)+'</p><p>Can this effect be used legally and usefully in this round? Check all prerequisites and any required sacrifices against the physical board.</p>'+yn('combat-legal-yes','combat-legal-no','Yes, eligible','No, ineligible')+'</div>';
+  else if(r.status==='legal')body+='<p class="eyebrow">'+esc(CB().label[r.branch])+'</p><div class="combat-card-preview"><p class="eyebrow">'+(rCard.source==='table'?'Card already in play':'Check combat effect')+'</p><h3>'+esc(rCard.combatName||rCard.name)+'</h3><p>'+combatCardTitle(rCard)+'</p><p>'+esc(combatInitiative(rCard))+'</p><p>'+esc(rCard.hint)+'</p><p>Can this effect be used legally and usefully in this round? Check all prerequisites and any required sacrifices against the physical board.</p>'+yn('combat-legal-yes','combat-legal-no','Yes, eligible','Cannot do this — next choice')+'</div>';
   else if(r.status==='calls'){
    const draft=b.callDraft||[];
    body+='<div class="notice"><strong>Call to Battle</strong><p>Tap every card that is legal and useful for this round. Check actual faction figures, range and costs; these are reusable cards, not Faction Event cards.</p></div><div class="combat-call-grid">'+r.candidates.map(c=>'<button class="combat-call '+(draft.includes(c.id)?'primary':'secondary')+'" data-combat-call="'+esc(c.id)+'" aria-pressed="'+draft.includes(c.id)+'"><strong>'+esc(c.combatName)+'</strong><small>'+esc(c.faction)+'</small><small>'+esc(c.hint)+'</small>'+(draft.includes(c.id)?'<span aria-hidden="true">✓</span>':'')+'</button>').join('')+'</div>'+btn('combat-calls-confirm',draft.length?'Confirm '+draft.length+' eligible':'None are eligible');
   }else if(r.status==='metadata'){
    const prompt=r.field==='revealed'?'Does the Event half use the Fellowship-revealed condition or wording?':r.field==='protect'?'Does the Event half place a tile or directly add corruption?':'What is the first printed combat initiative?';
-   body+='<div class="notice"><strong>Resolve a card-priority tie</strong><p>'+combatCardTitle(rCard)+'</p><p>'+esc(prompt)+'</p>'+(r.field==='initiative'?'<label class="field">Initiative<input id="combat-init" type="number" inputmode="numeric" min="0" max="99" value=""></label>'+btn('combat-meta-number','Confirm initiative'):yn('combat-meta-yes','combat-meta-no'))+'</div>';
+   body+='<div class="notice"><strong>Resolve a card-priority tie</strong><p>'+combatCardTitle(rCard)+'</p><p>'+esc(prompt)+'</p>'+(r.field==='initiative'?'<label class="field">Initiative<input id="combat-init" type="number" inputmode="numeric" min="0" max="99" value=""></label>'+btn('combat-meta-number','Confirm initiative'):yn('combat-meta-yes','combat-meta-no'))+btn('combat-skip-metadata','Cannot do this — next choice','secondary')+'</div>';
   }else if(r.status==='choice'){
    const c=r.candidates.find(c=>c.id===b.recommendation?.id);
    if(!c)body+=btn('combat-pick','Select Queller’s card');
-   else body+='<div class="combat-card-preview recommended"><p class="eyebrow">QUELLER PLAYS · '+esc(CB().label[r.branch])+'</p><h3>'+esc(c.combatName||c.name)+'</h3><p>'+combatCardTitle(c)+'</p><p>'+esc(combatInitiative(c))+(b.recommendation.tie>1?' · randomly selected from '+b.recommendation.tie+' equal choices':'')+'</p><p>'+esc(c.hint)+'</p><p>'+(c.source==='call'?'Reusable Call to Battle; it returns after the round.':'Confirm playing the Combat half. The Event card will leave '+(c.source==='table'?'the table':'Queller’s hand')+'.')+'</p>'+(c.source==='hand'&&state.expansions.includes('kings')&&Object.values(state.kings.darkChieftains).some(v=>v.status==='in-play')?'<label class="field">Optional pre-reveal Chieftain effect<select id="combat-forfeit"><option value="">Use normal Combat card</option>'+Object.entries(state.kings.darkChieftains).filter(([n,v])=>v.status==='in-play').map(([n])=>'<option value="'+esc(n)+'">'+esc(n==='Ugluk'?'Uglúk':n)+' · '+esc(({'The Shadow of Mirkwood':'Lord of the Bats','The Black Serpent':'Red Wrath','Ugluk':'I Command'})[n])+'</option>').join('')+'</select></label>':'')+btn('combat-commit','Confirm played card')+btn('combat-recheck','Recheck round conditions','quiet')+'</div>';
+   else body+='<div class="combat-card-preview recommended"><p class="eyebrow">QUELLER PLAYS · '+esc(CB().label[r.branch])+'</p><h3>'+esc(c.combatName||c.name)+'</h3><p>'+combatCardTitle(c)+'</p><p>'+esc(combatInitiative(c))+(b.recommendation.tie>1?' · randomly selected from '+b.recommendation.tie+' equal choices':'')+'</p><p>'+esc(c.hint)+'</p><p>'+(c.source==='call'?'Reusable Call to Battle; it returns after the round.':'Confirm playing the Combat half. The Event card will leave '+(c.source==='table'?'the table':'Queller’s hand')+'.')+'</p>'+(c.source==='hand'&&state.expansions.includes('kings')&&Object.values(state.kings.darkChieftains).some(v=>v.status==='in-play')?'<label class="field">Optional pre-reveal Chieftain effect<select id="combat-forfeit"><option value="">Use normal Combat card</option>'+Object.entries(state.kings.darkChieftains).filter(([n,v])=>v.status==='in-play').map(([n])=>'<option value="'+esc(n)+'">'+esc(n==='Ugluk'?'Uglúk':n)+' · '+esc(({'The Shadow of Mirkwood':'Lord of the Bats','The Black Serpent':'Red Wrath','Ugluk':'I Command'})[n])+'</option>').join('')+'</select></label>':'')+btn('combat-commit','Confirm played card')+btn('combat-skip-choice','Cannot do this — next choice','secondary')+btn('combat-recheck','Recheck round conditions','quiet')+'</div>';
   }else if(r.status==='none')body+='<div class="notice"><strong>'+ (r.retreat?'Queller recommends retreat':'Queller plays no card')+'</strong><p>'+esc(r.reason)+'</p>'+btn('combat-no-card',r.retreat?'Record no card — resolve retreat physically':'Confirm no combat card')+'</div>';
   else if(r.status==='resolved'){
    const x=b.result,q=b.sorcerer;
@@ -1410,7 +1571,7 @@ function combatHTML(){
  if(b.history.length)body+='<details><summary>Earlier rounds · '+b.history.length+'</summary>'+b.history.map(x=>'<div class="item">Round '+x.round+' · '+esc(x.combatName||'No card')+'</div>').join('')+'</details>';
  const passive=state.cardDecks?.table.filter(c=>['base:strategy:3','kings:strategy:3','warriors:character:1','warriors:strategy:10','warriors:faction:10','warriors:faction:14'].includes(c.id))||[];
  const reminder=TE()&&passive.length?'<details open><summary>Ongoing card restrictions / modifiers</summary>'+passive.map(c=>'<p><strong>'+esc(c.name)+'</strong> — '+esc(TE().assess(state,c).summary)+'</p>').join('')+'</details>':'';
- return '<section class="panel combat-panel">'+head+reminder+body+'<button class="quiet full" data-tab="board">Open board to reconcile forces</button>'+(!b.history.length&&!b.result?btn('combat-cancel','Cancel selection','quiet'):'')+'</section>';
+ return '<section class="panel combat-panel">'+head+reminder+body+'<button class="quiet full" data-tab="board">Open board to reconcile forces</button>'+(!b.history.length&&!b.result?(b.shadowAction?btn('combat-skip-attack','Cannot attack — next choice','secondary'):'')+btn('combat-cancel','Cancel selection','quiet'):'')+'</section>';
 }
 function bindCombat(){
  if(!window.CombatEngine)return;
@@ -1431,6 +1592,9 @@ function bindCombat(){
  for(const [id,val] of [['combat-meta-yes',true],['combat-meta-no',false]])on(id,()=>{const r=CB().evaluate(state,b);CB().recordFact(state,b,r.candidate?.id,r.field,val);});
  on('combat-meta-number',()=>{const r=CB().evaluate(state,b),v=by('combat-init')?.value;if(v===''||v==null)throw Error('Enter the printed initiative.');CB().recordFact(state,b,r.candidate?.id,r.field,Number(v));});
  on('combat-pick',()=>CB().choose(state,b));
+ const shownCombat=CB().evaluate(state,b),shownCombatId=b.recommendation?.id;
+ on('combat-skip-choice',()=>{if(!b.result&&shownCombat.status==='choice'&&b.recommendation?.id===shownCombatId)CB().reject(state,b,shownCombatId);});
+ on('combat-skip-metadata',()=>{if(!b.result&&shownCombat.status==='metadata')CB().reject(state,b,shownCombat.candidate?.id);});
  on('combat-recheck',()=>{if(!b.result){b.callDraft=[];CB().resetAssessment(b);}});
  on('combat-commit',()=>{const f=by('combat-forfeit')?.value||null;if(f&&!confirm('Confirm this Chieftain participates, the Combat card is eligible, the alternative is useful, and you have paid the printed cost without making the army passive?'))return;CB().commit(state,b,b.recommendation?.id,f);});
  on('combat-no-card',()=>CB().commit(state,b,null));
@@ -1440,6 +1604,7 @@ function bindCombat(){
  on('combat-next',()=>{if(CE().overflow(state).length)throw Error('Resolve hand limit first.');CB().nextRound(b);b.callDraft=[];});
  on('combat-finish',()=>{if(!confirm('Confirm battle completed and all physical board changes reconciled?'))return;const a=b.shadowAction,d=a&&state.dice.find(x=>x.id===a.dieId&&!x.used&&!x.discarded);if(a&&!d)throw Error('The reserved attack die is no longer available. Check the recorded dice.');CB().finish(state,b);if(d){d.used=true;d.committedAction='attack';recordPrimaryAction(a,d,'Attack');routeAfterShadowAction();}});
  on('combat-cancel',()=>{if(!b.history.length&&!b.result&&confirm('Cancel this selection without playing a card?'))state.activeBattle=null;});
+ on('combat-skip-attack',()=>{if(!b.shadowAction||b.history.length||b.result||!confirm('Confirm the attack has not begun and no physical combat card or board change has been committed. Choose another Shadow action?'))return;rejectChoice(b.shadowAction,'Army');state.activeBattle=null;});
 }
 
 function mapRegion(name){return mapRegions.find(r=>r.name.toLowerCase()===String(name||'').toLowerCase())}
@@ -1767,7 +1932,7 @@ function armyEditHTML(){
  '<h3>Units</h3><div class="army-edit-units">'+unitDefs.map(([k,n])=>{const visible=!a||pieces.some(x=>x[0]===k);return '<div class="stepper-field army-unit" '+(!visible?'hidden':'')+'><span>'+esc(k==='leadership'?(side==='free-peoples'?'Leaders':'Other leadership'):n)+'</span><div class="stepper"><button type="button" aria-label="Remove '+esc(n)+'" data-step-target="u-'+k+'" data-step="-1">−</button><input type="number" inputmode="numeric" min="0" value="'+(a?.units?.[k]||0)+'" id="u-'+k+'"><button type="button" aria-label="Add '+esc(n)+'" data-step-target="u-'+k+'" data-step="1">+</button></div></div>';}).join('')+'</div>'+
  '<details class="army-edit-details"><summary>Nation & character attachments</summary><label class="field">Nation<select id="army-nation"><option value="">'+(allN.length>1?'Keep mixed nations':'Not assigned')+'</option>'+nations.map(n=>'<option value="'+esc(n)+'" '+(n===nation?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label>'+(names.length?'<div class="checks">'+chars(names)+'</div>':'')+'<details><summary>Other characters</summary><div class="checks">'+chars(rest)+'</div></details></details><div class="army-edit-footer"><button class="secondary" id="cancel-army-edit">Cancel</button><button class="primary" id="save-army">'+(a?'Save units':'Add army')+'</button></div></section></div>';
 }
-function modalHTML(){if(modal==='recommended-action')return recommendedActionModalHTML();if(modal==='exception-lore')return exceptionModalHTML();if(modal==='table-effect')return tableEffectModalHTML();if(modal==='card-action'||modal==='card-edit')return cardModalHTML();if(modal==='muster')return musterModalHTML();if(!modal)return '';let body='';if(modal==='fp')return fpModalHTML();if(modal==='army'||modal==='edit-army') {return armyEditHTML();}
+function modalHTML(){if(modal==='shadow-movement-override')return shadowOverrideHTML();if(modal==='recommended-action')return recommendedActionModalHTML();if(modal==='exception-lore')return exceptionModalHTML();if(modal==='table-effect')return tableEffectModalHTML();if(modal==='card-action'||modal==='card-edit')return cardModalHTML();if(modal==='muster')return musterModalHTML();if(!modal)return '';let body='';if(modal==='fp')return fpModalHTML();if(modal==='army'||modal==='edit-army') {return armyEditHTML();}
 if(modal==='move'||modal==='split') {const a=state.armies.find(x=>x.id===editId);body=modal==='move'?`<label class="field">Destination region<select id="destination">${mapRegions.map(r=>`<option ${r.name===a?.region?"selected":""}>${esc(r.name)}</option>`).join("")}</select></label><button class="primary full" id="do-move">Move army</button>`:`<p class="muted">Enter the units to move into a new army record. Counts cannot exceed the current army.</p><label class="field">Destination region<select id="destination">${mapRegions.map(r=>`<option>${esc(r.name)}</option>`).join("")}</select></label><div class="unit-grid">${unitDefs.map(([k,n])=>`<label>${n} (max ${a?.units[k]||0})<input type="number" min="0" max="${a?.units[k]||0}" value="0" id="u-${k}"></label>`).join('')}</div><button class="primary full" id="do-split">Split army</button>`}if(modal==='merge'){const a=state.armies.find(x=>x.id===editId),opts=state.armies.filter(x=>x.id!==editId&&x.side===a?.side&&x.region===a?.region);body=opts.length?`<label class="field">Merge into<select id="merge-target">${opts.map(x=>`<option value="${x.id}">${esc(x.region)} — ${unitDefs.map(([k,n])=>x.units[k]?x.units[k]+' '+n:null).filter(Boolean).join(', ')}</option>`).join('')}</select></label><button class="primary full" id="do-merge">Merge armies</button>`:`<div class="empty">No friendly army in the same region to merge with.</div>`}return `<div class="modal-bg" id="modal-bg"><section class="modal"><div class="modal-head"><div><p class="eyebrow">QUELLER BOT</p><h2>${({fp:'Record Free Peoples action',army:'Add army', 'edit-army':'Edit army',move:'Move army',split:'Split army',merge:'Merge armies'})[modal]}</h2></div><button class="quiet" id="close">Close</button></div>${body}</section></div>`}
 function evaluateStrategy(reason='Phase 1'){
  if(!state.strategy) return;
@@ -1874,20 +2039,20 @@ function applyRecommendedShadowMove(army,move,requestedDieId=null,flow='Army'){
  die.committedAction=character?'character-move':'army-move';
  if(!character)die.armyMovesUsed=Number(die.armyMovesUsed||0)+1;
  state.shadowActions=state.shadowActions||[];
- state.shadowActions.unshift({id:crypto.randomUUID(),turn:state.turn,type:move.action==='split-move'?'Split + army move':'Army move',dieId:die.id,dieSymbol:die.symbol,armyId:movedArmy.id,from,to});
+ state.shadowActions.unshift({id:crypto.randomUUID(),turn:state.turn,type:move.manualOverride?'Manual army move':move.action==='split-move'?'Split + army move':'Army move',dieId:die.id,dieSymbol:die.symbol,armyId:movedArmy.id,from,to});
  if(character){die.used=true;save();routeAfterShadowAction();return {ok:true,complete:true,die};}
  if(die.armyMovesUsed>=2){die.used=true;save();routeAfterShadowAction();return {ok:true,complete:true,die};}
  state.phase='shadow-actions';tab='turn';save();render();return {ok:true,complete:false,die};
 }
-function routeAfterShadowAction(){XE()?.spendConversions(state);if(state.cardDecks)state.cards.forEach(c=>{c.playable=null;if(EP())EP().clear(c);});const shadowLeft=unusedShadowDiceCount();if(shadowLeft>0&&state.fpDice>0)state.phase='free-peoples';else if(shadowLeft>0)state.phase='shadow-actions';else if(state.fpDice>0)state.phase='free-peoples';else state.phase='end-turn';if(state.phase==='shadow-actions')activateQueller();tab='turn';save();render()}
-function routeAfterFreePeopleAction(){if(state.cardDecks)state.cards.forEach(c=>{c.playable=null;if(EP())EP().clear(c);});activateQueller();const shadowLeft=unusedShadowDiceCount();if(shadowLeft>0||XE()&&state.expansions.includes('kings')&&state.fpDice>0&&XE().eyeCount(state)>1&&Object.values(state.kings.sovereigns).some(v=>v.status==='unawakened'&&v.lastAttemptTurn!==state.turn)){state.phase='shadow-actions'}else if(state.fpDice>0)state.phase='free-peoples';else state.phase='end-turn';tab='turn';save();render()}
-function bind(){bindRecommendedAction();bindMuster();bindManagedCards();bindCombat();bindExceptions();document.querySelectorAll('[data-muster-die]').forEach(b=>b.onclick=()=>openMuster(b.dataset.musterDie));document.querySelectorAll('[data-muster-chief]').forEach(b=>b.onclick=()=>openMuster(b.dataset.musterChief,'chieftain'));document.querySelectorAll('[data-other-die]').forEach(b=>b.onclick=()=>{const d=state.dice.find(x=>x.id===b.dataset.otherDie);if(!d||d.used||state.phase!=='shadow-actions'||M().partial(state)||managedCardsBlocked())return;if(confirm('Confirm the other legal use was resolved on the physical board and state reconciled?')){d.used=true;routeAfterShadowAction();}});document.querySelectorAll('[data-exp]').forEach(x=>x.onchange=()=>{let id=x.dataset.exp;state.expansions=x.checked?[...state.expansions,id]:state.expansions.filter(e=>e!==id);save()});document.querySelectorAll('[data-extra]').forEach(x=>x.onchange=()=>{state.extraDice=state.extraDice||{};state.extraDice[x.dataset.extra]=x.checked;if(state.hunt>maxShadowDice())state.hunt=maxShadowDice();if(state.dice.length>diceCapacity()){alert('Your recorded dice exceed the new Action Roll capacity. Remove excess dice or adjust the Hunt allocation.')}save();render()});const by=id=>document.getElementById(id);if(modal){document.onkeydown=e=>{if(e.key==='Escape'){modal=null;render()}}}else document.onkeydown=null;const startStrategyRoll=()=>{const r=rollD6(),strategy=r<=3?'Corruption':'Military';state.strategy=strategy;state.strategyRoll=r;if(state.cardDecks)CE().beginTurn(state);logRoll({purpose:'Starting strategy selection',result:r,message:`Roll ${r}: ${strategy} Strategy selected (1–3 Corruption; 4–6 Military).`});save();render();alert(`Queller strategy roll: ${r} — ${strategy} Strategy.`)};if(by('shadow-vp'))by('shadow-vp').onchange=()=>{state.shadowVP=Math.max(0,Number(by('shadow-vp').value)||0);save()};if(by('corruption-points'))by('corruption-points').onchange=()=>{state.corruptionPoints=Math.max(0,Number(by('corruption-points').value)||0);save()};if(by('start'))by('start').onclick=()=>{try{if(window.CardEngine)initManagedCards(by('card-mode')?.value||'virtual');}catch(e){return alert('Deck setup failed. '+e.message);}state.setup=true;state.phase='hunt-allocation';save();startStrategyRoll()};if(by('new'))by('new').onclick=()=>{if(confirm('Start a new game? This replaces the current game on this browser.')){state=fresh();fpResume=null;fpDraft=null;tab='turn';save();render()}};document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});document.querySelectorAll('[data-focus-army-flow]').forEach(b=>b.onclick=()=>{const a=state.armies.find(x=>x.id===b.dataset.focusArmyFlow);if(a){mapSelectedRegion=a.region;mapSelectedArmy=a.id;mapSheetClosed=false;tab='board';render();}});document.querySelectorAll('[data-focus-region]').forEach(b=>b.onclick=()=>{const region=b.dataset.focusRegion;if(region){mapSelectedRegion=region;const armiesAtRegion=state.armies.filter(x=>String(x.region).toLowerCase()===String(region).toLowerCase());const shadowAtRegion=armiesAtRegion.filter(x=>x.side==='shadow');mapSelectedArmy=shadowAtRegion.length===1?shadowAtRegion[0].id:(armiesAtRegion.length===1?armiesAtRegion[0].id:null);mapSheetClosed=false;}tab='board';render()});document.querySelectorAll('[data-politics-position]').forEach(x=>x.onchange=()=>{const n=x.dataset.politicsPosition;state.politicalStatus[n]=state.politicalStatus[n]||{...politicalSetup[n]};state.politicalStatus[n].position=Number(x.value);save();render()});document.querySelectorAll('[data-politics-status]').forEach(x=>x.onchange=()=>{const n=x.dataset.politicsStatus;state.politicalStatus[n]=state.politicalStatus[n]||{...politicalSetup[n]};state.politicalStatus[n].status=x.value;save();render()});document.querySelectorAll('[data-character-location]').forEach(x=>x.onchange=()=>{state.characters=state.characters||{};state.characters[x.dataset.characterLocation]=state.characters[x.dataset.characterLocation]||{};state.characters[x.dataset.characterLocation].location=x.value;save()});document.querySelectorAll('[data-character-status]').forEach(x=>x.onchange=()=>{state.characters=state.characters||{};state.characters[x.dataset.characterStatus]=state.characters[x.dataset.characterStatus]||{};state.characters[x.dataset.characterStatus].status=x.value;save()});document.querySelectorAll('[data-kings-sovereign-status]').forEach(x=>x.onchange=()=>{const k=x.dataset.kingsSovereignStatus;state.kings.sovereigns[k].status=x.value;if(x.value!=='unawakened'){state.kings.sovereigns[k].corruptionLevel=0;state.kings.sovereigns[k].corruptionTiles=0;}state.kings.rulerDice.freePeoplesInPool=Object.values(state.kings.sovereigns).some(v=>v.status==='awakened');save();render()});document.querySelectorAll('[data-kings-corruption-level]').forEach(x=>x.onchange=()=>{state.kings.sovereigns[x.dataset.kingsCorruptionLevel].corruptionLevel=Math.max(0,Number(x.value)||0);save()});document.querySelectorAll('[data-kings-corruption-tiles]').forEach(x=>x.onchange=()=>{state.kings.sovereigns[x.dataset.kingsCorruptionTiles].corruptionTiles=Math.max(0,Number(x.value)||0);save()});document.querySelectorAll('[data-kings-chief-status]').forEach(x=>x.onchange=()=>{const k=x.dataset.kingsChiefStatus,v=state.kings.darkChieftains[k];if(x.value==='in-play'&&v.status!=='in-play')v.enteredTurn=state.turn;v.status=x.value;if(x.value!=='in-play')v.location='';state.kings.rulerDice.shadowInPool=Object.values(state.kings.darkChieftains).some(c=>c.status==='in-play'&&Number(c.enteredTurn)<state.turn);save();render()});document.querySelectorAll('[data-kings-chief-location]').forEach(x=>x.onchange=()=>{state.kings.darkChieftains[x.dataset.kingsChiefLocation].location=x.value;save()});if(by('kings-corruption-roll'))by('kings-corruption-roll').onclick=()=>{rollKingsCorruptionDecision();render()};if(by('save-fellowship'))by('save-fellowship').onclick=()=>{state.fellowship={location:by('fellowship-location').value,progress:Math.max(0,Number(by('fellowship-progress').value)||0),revealed:by('fellowship-revealed').checked};state.huntContext=state.huntContext||{};state.huntContext.onMordor=state.fellowship.location==='Mordor Track';state.huntContext.progress=state.fellowship.progress;save();alert('Fellowship status saved.');};document.querySelectorAll('[data-fpdelta]').forEach(b=>b.onclick=()=>set({fpDice:Math.max(0,state.fpDice+Number(b.dataset.fpdelta))}));document.querySelectorAll('[data-phase]').forEach(b=>b.disabled=true);document.querySelectorAll('[data-step-target]').forEach(b=>b.onclick=()=>{const input=document.getElementById(b.dataset.stepTarget);if(!input)return;const delta=Number(b.dataset.step)||0;const max=input.max?Number(input.max):Infinity;input.value=Math.max(0,Math.min(max,(Number(input.value)||0)+delta));input.dispatchEvent(new Event('input',{bubbles:true}));});if(by('confirm-hunt'))by('confirm-hunt').onclick=()=>{if(!Number.isInteger(Number(state.hunt))||state.hunt<0||state.hunt>5)return alert('Enter a Hunt allocation from 0 to 5.');evaluateStrategy('Phase 1');state.phase='shadow-roll';tab='turn';save();render()};if(by('confirm-roll'))by('confirm-roll').onclick=()=>{if(state.dice.length!==diceCapacity())return alert('Record all Shadow dice before continuing.');const lesserChoice=applyLesserDieChoice();if(lesserChoice.error)return alert(lesserChoice.error);const rulerDiscard=applyKingsRulerDiscard();if(rulerDiscard.warning)return alert(rulerDiscard.warning);state.fpDice=Math.max(0,Math.min(20,Number(by('fp-roll-count').value)||0));state.fpStartingDice=state.fpDice;if(state.fpDice>0)state.phase='free-peoples';else{activateQueller();state.phase=unusedShadowDiceCount()>0?'shadow-actions':'end-turn';}tab='turn';save();render()};if(by('board-toggle'))by('board-toggle').onclick=()=>{tab=tab==='board'?'turn':'board';render()};if(by('close-map-sheet'))by('close-map-sheet').onclick=()=>{mapSheetClosed=true;render()};
+function routeAfterShadowAction(){delete state.skippedChoices;XE()?.spendConversions(state);if(state.cardDecks)state.cards.forEach(c=>{c.playable=null;if(EP())EP().clear(c);});const shadowLeft=unusedShadowDiceCount();if(shadowLeft>0&&state.fpDice>0)state.phase='free-peoples';else if(shadowLeft>0)state.phase='shadow-actions';else if(state.fpDice>0)state.phase='free-peoples';else state.phase='end-turn';if(state.phase==='shadow-actions')activateQueller();tab='turn';save();render()}
+function routeAfterFreePeopleAction(){delete state.skippedChoices;if(state.cardDecks)state.cards.forEach(c=>{c.playable=null;if(EP())EP().clear(c);});activateQueller();const shadowLeft=unusedShadowDiceCount();if(shadowLeft>0||XE()&&state.expansions.includes('kings')&&state.fpDice>0&&XE().eyeCount(state)>1&&Object.values(state.kings.sovereigns).some(v=>v.status==='unawakened'&&v.lastAttemptTurn!==state.turn)){state.phase='shadow-actions'}else if(state.fpDice>0)state.phase='free-peoples';else state.phase='end-turn';tab='turn';save();render()}
+function bind(){bindRecommendedAction();bindShadowOverride();bindMuster();bindManagedCards();bindCombat();bindExceptions();document.querySelectorAll('[data-muster-die]').forEach(b=>b.onclick=()=>openMuster(b.dataset.musterDie));document.querySelectorAll('[data-muster-chief]').forEach(b=>b.onclick=()=>openMuster(b.dataset.musterChief,'chieftain'));document.querySelectorAll('[data-other-die]').forEach(b=>b.onclick=()=>{const d=state.dice.find(x=>x.id===b.dataset.otherDie);if(!d||d.used||state.phase!=='shadow-actions'||M().partial(state)||managedCardsBlocked())return;if(confirm('Confirm the other legal use was resolved on the physical board and state reconciled?')){d.used=true;routeAfterShadowAction();}});document.querySelectorAll('[data-exp]').forEach(x=>x.onchange=()=>{let id=x.dataset.exp;state.expansions=x.checked?[...state.expansions,id]:state.expansions.filter(e=>e!==id);save()});document.querySelectorAll('[data-extra]').forEach(x=>x.onchange=()=>{state.extraDice=state.extraDice||{};state.extraDice[x.dataset.extra]=x.checked;if(state.hunt>maxShadowDice())state.hunt=maxShadowDice();if(state.dice.length>diceCapacity()){alert('Your recorded dice exceed the new Action Roll capacity. Remove excess dice or adjust the Hunt allocation.')}save();render()});const by=id=>document.getElementById(id);if(modal){document.onkeydown=e=>{if(e.key==='Escape'){modal=null;render()}}}else document.onkeydown=null;const startStrategyRoll=()=>{const r=rollD6(),strategy=r<=3?'Corruption':'Military';state.strategy=strategy;state.strategyRoll=r;if(state.cardDecks)CE().beginTurn(state);logRoll({purpose:'Starting strategy selection',result:r,message:`Roll ${r}: ${strategy} Strategy selected (1–3 Corruption; 4–6 Military).`});save();render();alert(`Queller strategy roll: ${r} — ${strategy} Strategy.`)};if(by('shadow-vp'))by('shadow-vp').onchange=()=>{state.shadowVP=Math.max(0,Number(by('shadow-vp').value)||0);save()};if(by('corruption-points'))by('corruption-points').onchange=()=>{state.corruptionPoints=Math.max(0,Number(by('corruption-points').value)||0);save()};if(by('start'))by('start').onclick=()=>{try{if(window.CardEngine)initManagedCards(by('card-mode')?.value||'virtual');}catch(e){return alert('Deck setup failed. '+e.message);}state.setup=true;state.phase='hunt-allocation';save();startStrategyRoll()};if(by('new'))by('new').onclick=()=>{if(confirm('Start a new game? This replaces the current game on this browser.')){state=fresh();fpResume=null;fpDraft=null;tab='turn';save();render()}};document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});document.querySelectorAll('[data-focus-army-flow]').forEach(b=>b.onclick=()=>{const a=state.armies.find(x=>x.id===b.dataset.focusArmyFlow);if(a){mapSelectedRegion=a.region;mapSelectedArmy=a.id;mapSheetClosed=false;tab='board';render();}});document.querySelectorAll('[data-focus-region]').forEach(b=>b.onclick=()=>{const region=b.dataset.focusRegion;if(region){mapSelectedRegion=region;const armiesAtRegion=state.armies.filter(x=>String(x.region).toLowerCase()===String(region).toLowerCase());const shadowAtRegion=armiesAtRegion.filter(x=>x.side==='shadow');mapSelectedArmy=shadowAtRegion.length===1?shadowAtRegion[0].id:(armiesAtRegion.length===1?armiesAtRegion[0].id:null);mapSheetClosed=false;}tab='board';render()});document.querySelectorAll('[data-politics-position]').forEach(x=>x.onchange=()=>{const n=x.dataset.politicsPosition;state.politicalStatus[n]=state.politicalStatus[n]||{...politicalSetup[n]};state.politicalStatus[n].position=Number(x.value);save();render()});document.querySelectorAll('[data-politics-status]').forEach(x=>x.onchange=()=>{const n=x.dataset.politicsStatus;state.politicalStatus[n]=state.politicalStatus[n]||{...politicalSetup[n]};state.politicalStatus[n].status=x.value;save();render()});document.querySelectorAll('[data-character-location]').forEach(x=>x.onchange=()=>{state.characters=state.characters||{};state.characters[x.dataset.characterLocation]=state.characters[x.dataset.characterLocation]||{};state.characters[x.dataset.characterLocation].location=x.value;save()});document.querySelectorAll('[data-character-status]').forEach(x=>x.onchange=()=>{state.characters=state.characters||{};state.characters[x.dataset.characterStatus]=state.characters[x.dataset.characterStatus]||{};state.characters[x.dataset.characterStatus].status=x.value;save()});document.querySelectorAll('[data-kings-sovereign-status]').forEach(x=>x.onchange=()=>{const k=x.dataset.kingsSovereignStatus;state.kings.sovereigns[k].status=x.value;if(x.value!=='unawakened'){state.kings.sovereigns[k].corruptionLevel=0;state.kings.sovereigns[k].corruptionTiles=0;}state.kings.rulerDice.freePeoplesInPool=Object.values(state.kings.sovereigns).some(v=>v.status==='awakened');save();render()});document.querySelectorAll('[data-kings-corruption-level]').forEach(x=>x.onchange=()=>{state.kings.sovereigns[x.dataset.kingsCorruptionLevel].corruptionLevel=Math.max(0,Number(x.value)||0);save()});document.querySelectorAll('[data-kings-corruption-tiles]').forEach(x=>x.onchange=()=>{state.kings.sovereigns[x.dataset.kingsCorruptionTiles].corruptionTiles=Math.max(0,Number(x.value)||0);save()});document.querySelectorAll('[data-kings-chief-status]').forEach(x=>x.onchange=()=>{const k=x.dataset.kingsChiefStatus,v=state.kings.darkChieftains[k];if(x.value==='in-play'&&v.status!=='in-play')v.enteredTurn=state.turn;v.status=x.value;if(x.value!=='in-play')v.location='';state.kings.rulerDice.shadowInPool=Object.values(state.kings.darkChieftains).some(c=>c.status==='in-play'&&Number(c.enteredTurn)<state.turn);save();render()});document.querySelectorAll('[data-kings-chief-location]').forEach(x=>x.onchange=()=>{state.kings.darkChieftains[x.dataset.kingsChiefLocation].location=x.value;save()});if(by('kings-corruption-roll'))by('kings-corruption-roll').onclick=()=>{rollKingsCorruptionDecision();render()};if(by('save-fellowship'))by('save-fellowship').onclick=()=>{state.fellowship={location:by('fellowship-location').value,progress:Math.max(0,Number(by('fellowship-progress').value)||0),revealed:by('fellowship-revealed').checked};state.huntContext=state.huntContext||{};state.huntContext.onMordor=state.fellowship.location==='Mordor Track';state.huntContext.progress=state.fellowship.progress;save();alert('Fellowship status saved.');};document.querySelectorAll('[data-fpdelta]').forEach(b=>b.onclick=()=>set({fpDice:Math.max(0,state.fpDice+Number(b.dataset.fpdelta))}));document.querySelectorAll('[data-phase]').forEach(b=>b.disabled=true);document.querySelectorAll('[data-step-target]').forEach(b=>b.onclick=()=>{const input=document.getElementById(b.dataset.stepTarget);if(!input)return;const delta=Number(b.dataset.step)||0;const max=input.max?Number(input.max):Infinity;input.value=Math.max(0,Math.min(max,(Number(input.value)||0)+delta));input.dispatchEvent(new Event('input',{bubbles:true}));});if(by('confirm-hunt'))by('confirm-hunt').onclick=()=>{if(!Number.isInteger(Number(state.hunt))||state.hunt<0||state.hunt>5)return alert('Enter a Hunt allocation from 0 to 5.');evaluateStrategy('Phase 1');state.phase='shadow-roll';tab='turn';save();render()};if(by('confirm-roll'))by('confirm-roll').onclick=()=>{if(state.dice.length!==diceCapacity())return alert('Record all Shadow dice before continuing.');const lesserChoice=applyLesserDieChoice();if(lesserChoice.error)return alert(lesserChoice.error);const rulerDiscard=applyKingsRulerDiscard();if(rulerDiscard.warning)return alert(rulerDiscard.warning);state.fpDice=Math.max(0,Math.min(20,Number(by('fp-roll-count').value)||0));state.fpStartingDice=state.fpDice;if(state.fpDice>0)state.phase='free-peoples';else{activateQueller();state.phase=unusedShadowDiceCount()>0?'shadow-actions':'end-turn';}tab='turn';save();render()};if(by('board-toggle'))by('board-toggle').onclick=()=>{tab=tab==='board'?'turn':'board';render()};if(by('close-map-sheet'))by('close-map-sheet').onclick=()=>{mapSheetClosed=true;render()};
  document.querySelectorAll('[data-region]').forEach(b=>b.onclick=()=>{const destination=b.dataset.region;if(mapMoveArmyId){const a=state.armies.find(x=>x.id===mapMoveArmyId);if(!a)return;if(!areAdjacentRegions(a.region,destination)){alert('That region is not directly connected to '+a.region+' on the supplied map.');return;}if(state.phase==='shadow-actions'&&a.side==='shadow'&&!state.pendingRecommendedPhysical&&!state.cardDecks?.pendingEffect&&!state.activeBattle){const result=applyRecommendedShadowMove(a,{action:'move',nextRegion:destination});if(!result.ok){alert(result.reason);return;}mapMoveArmyId=null;return;}a.region=destination;moveAttachedCharactersWithArmy(a,destination);mapSelectedRegion=destination;mapSelectedArmy=a.id;mapMoveArmyId=null;save();render();return;}mapSelectedRegion=destination;const armiesAtDestination=state.armies.filter(x=>String(x.region).toLowerCase()===String(destination).toLowerCase());const shadowAtDestination=armiesAtDestination.filter(x=>x.side==='shadow');mapSelectedArmy=shadowAtDestination.length===1?shadowAtDestination[0].id:(armiesAtDestination.length===1?armiesAtDestination[0].id:null);mapSheetClosed=false;render()});
  document.querySelectorAll('[data-map-army]').forEach(b=>b.onclick=e=>{e.stopPropagation();const a=state.armies.find(x=>x.id===b.dataset.mapArmy);if(a){mapSelectedRegion=a.region;mapSelectedArmy=a.id;mapSheetClosed=false;render()}});
  if(by('cancel-map-move'))by('cancel-map-move').onclick=()=>{mapMoveArmyId=null;render()};
  if(by('add-army'))by('add-army').onclick=()=>{modal='army';editId=null;render()};
  document.querySelectorAll('[data-edit-army]').forEach(b=>b.onclick=()=>{editId=b.dataset.editArmy;const a=state.armies.find(x=>x.id===editId);if(!a)return;mapSelectedRegion=a.region;mapSelectedArmy=a.id;modal='edit-army';render()});
- document.querySelectorAll('[data-move-army]').forEach(b=>b.onclick=()=>{mapMoveArmyId=b.dataset.moveArmy;const a=state.armies.find(x=>x.id===mapMoveArmyId);if(a){mapSelectedArmy=a.id;mapSelectedRegion=a.region;mapSheetClosed=false;}render()});
+ document.querySelectorAll('[data-move-army]').forEach(b=>b.onclick=()=>{const selected=state.armies.find(x=>x.id===b.dataset.moveArmy);if(selected?.side==='shadow'&&primaryActionAllowed()){if(!overrideDice(selected).length)return alert('No compatible movement die for this army.');openShadowOverride(selected.id);return;}mapMoveArmyId=b.dataset.moveArmy;const a=state.armies.find(x=>x.id===mapMoveArmyId);if(a){mapSelectedArmy=a.id;mapSelectedRegion=a.region;mapSheetClosed=false;}render()});
  document.querySelectorAll('[data-split-army]').forEach(b=>b.onclick=()=>{editId=b.dataset.splitArmy;modal='split';render()});
  document.querySelectorAll('[data-merge-army]').forEach(b=>b.onclick=()=>{editId=b.dataset.mergeArmy;modal='merge';render()});
  document.querySelectorAll('[data-remove-army]').forEach(b=>b.onclick=()=>{if(confirm('Remove this army record?')){state.armies=state.armies.filter(a=>a.id!==b.dataset.removeArmy);mapSelectedArmy=null;save();render()}});

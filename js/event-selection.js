@@ -66,7 +66,7 @@ function fact(c,k){
 }
 function recordFact(c,k,value){if(!['revealed','corruptionOrTile'].includes(k)||typeof value!=='boolean')return false;c.eventPriorityFacts={...c.eventPriorityFacts,[k]:value};return true;}
 const none=reason=>({flowchart:'Event',status:'none',reason});
-function evaluate(s,d,{mode='auto',assess=c=>g.EventPlayability?.effective(s,c,d)||{status:c.playable===true?'ready':c.playable===false?'blocked':'needs-confirmation',reason:'Confirm physical legality and usefulness.'}}={}){
+function evaluate(s,d,{mode='auto',allowDraw=()=>true,allowCorsairs=true,assess=c=>g.EventPlayability?.effective(s,c,d)||{status:c.playable===true?'ready':c.playable===false?'blocked':'needs-confirmation',reason:'Confirm physical legality and usefulness.'}}={}){
  const k=dieKind(d),engine=CE();
  if(!s.cardDecks||k==='none')return none('No compatible unused die.');
  if(s.activeBattle?.combatVersion===1||s.dice?.some(x=>!x.used&&!x.discarded&&Number(x.armyMovesUsed)>0)||s.cardDecks.pendingDraw||s.cardDecks.required?.length||engine.overflow(s).length)return none('Complete the pending card, battle, or Army action first.');
@@ -81,7 +81,8 @@ function evaluate(s,d,{mode='auto',assess=c=>g.EventPlayability?.effective(s,c,d
  const play=(c,why,tie=1)=>result(isFaction(c)?'play-faction-card':'play-card',why+(tie>1?' Equal-priority choice made at random among '+tie+' cards.':''),{cardId:c.id,cardName:c.name,label:'Play '+c.name,tie});
  const check=(c,why)=>result('check-card',why+' '+(a(c).reason||'Confirm physical legality and usefulness.'),{cardId:c.id,cardName:c.name,label:'Check '+c.name});
  const metadata=(c,field,why)=>result('check-priority',why,{cardId:c.id,cardName:c.name,field,label:'Check '+c.name});
- const draw=(deck,why)=>deck&&engine.canDraw(s,deck)?result(deck==='faction'?'draw-faction-event':'draw-preferred-event',why,{deck,label:'Draw '+({character:'Character',strategy:'Strategy',faction:'Faction'})[deck]+' card'}):null;
+ const draw=(deck,why)=>deck&&allowDraw(deck)&&engine.canDraw(s,deck)?result(deck==='faction'?'draw-faction-event':'draw-preferred-event',why,{deck,label:'Draw '+({character:'Character',strategy:'Strategy',faction:'Faction'})[deck]+' card'}):null;
+ const preferredDeck=()=>{const first=engine.preferredDeck(s);if(first&&allowDraw(first))return first;const other=first==='character'?'strategy':'character';return engine.canDraw(s,other)&&allowDraw(other)?other:null;};
  const normalRank=c=>[full(c)?0:1,isFaction(c)?1:0,isFaction(c)?0:(init(c)??-1)];
  const factionRank=c=>[pref(c)===true?0:pref(c)===false?1:0,({attack:0,move:1,muster:2,other:3})[c.factionEffect]??3];
  // Resolve only unknown candidates that could beat/tie the current ready one.
@@ -115,10 +116,10 @@ function evaluate(s,d,{mode='auto',assess=c=>g.EventPlayability?.effective(s,c,d
  if(mode==='auto'&&relevant(s)&&characterHeld(s)&&(k==='event'||k==='matching'&&norm(d.symbol).includes('character'))){
   const r=specialPath(s.strategy==='Corruption'?'event2':'revealed');if(r.status==='recommended')return r;
  }
- if(k==='draw-only')return draw(engine.preferredDeck(s),'Card Draw result: draw from the preferred available ordinary deck.')||none('Ordinary decks exhausted.');
+ if(k==='draw-only')return draw(preferredDeck(),'Card Draw result: draw from the preferred available ordinary deck.')||none('Ordinary decks exhausted.');
  if(k==='faction-play'||k==='faction-draw'){
   if(k==='faction-play'){const r=ranked(pool,factionRank,'Faction flowchart: preferred card, mobile attack, mobile move, then muster (confirm the actual tactical effect).','faction-play');if(r)return r;}
-  if(wo&&s.cardDecks.table?.some(c=>c.id==='warriors:faction:3')&&s.warriors?.factions?.['Corsairs of Umbar']?.inPlay&&s.warriors?.corsairsCanMoveToSiege)return none('Faction flowchart: move Corsairs to a siege; resolve the movement through the physical board.');
+  if(allowCorsairs&&wo&&s.cardDecks.table?.some(c=>c.id==='warriors:faction:3')&&s.warriors?.factions?.['Corsairs of Umbar']?.inPlay&&s.warriors?.corsairsCanMoveToSiege)return none('Faction flowchart: move Corsairs to a siege; resolve the movement through the physical board.');
   if(norm(d.symbol).includes('draw'))return draw('faction','Faction Draw result; draw only from the separate Faction deck.')||none('Faction deck exhausted.');
   return none('No playable Faction card for this Play-only result; continue Phase 5.');
  }
@@ -128,11 +129,11 @@ function evaluate(s,d,{mode='auto',assess=c=>g.EventPlayability?.effective(s,c,d
  const preferred=ranked(pool.filter(c=>pref(c)===true),normalRank,'Preferred Event priority: full hand, ordinary before Faction, then ascending initiative.','preferred');
  if(preferred)return preferred;
  if(k!=='event')return none('No playable preferred card matches this die; continue Phase 5.');
- if(ordinary.length<4){const r=draw(engine.preferredDeck(s),'Fewer than four ordinary Event cards; replenish the preferred ordinary deck.');if(r)return r;}
+ if(ordinary.length<4){const r=draw(preferredDeck(),'Fewer than four ordinary Event cards; replenish the preferred ordinary deck.');if(r)return r;}
  if(wo&&faction.length<3){const r=draw('faction','At least four ordinary cards and fewer than three Faction cards; replenish the Faction hand.');if(r)return r;}
  const any=ranked(pool,normalRank,'Playable Event priority: full hand, ordinary before Faction, then ascending initiative.','any');
  if(any)return any;
- return draw(engine.preferredDeck(s),'No suitable playable card; draw from the preferred available ordinary deck.')||none('No legal card or available deck for this die.');
+ return draw(preferredDeck(),'No suitable playable card; draw from the preferred available ordinary deck.')||none('No legal card or available deck for this die.');
 }
 g.EventSelection={evaluate,dieKind,compatible,roll,relevant,characterHeld,fact,recordFact,initiative:init};
 })(window);

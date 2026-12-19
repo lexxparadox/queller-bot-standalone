@@ -142,6 +142,14 @@ function recordCalls(s,b,ids,rng=Math.random){
  const r=evaluate(s,b);if(r.status!=='calls'||!Array.isArray(ids)||ids.some(id=>!r.candidates.some(c=>c.id===id)))throw Error('Call to Battle choices changed.');
  b.callIds=[...new Set(ids)];return choose(s,b,rng);
 }
+function reject(s,b,id,rng=Math.random){
+ const r=evaluate(s,b);
+ const c=r.status==='choice'&&b.recommendation?.id===id?r.candidates.find(x=>x.id===id):['legal','metadata'].includes(r.status)&&r.candidate?.id===id?r.candidate:null;
+ if(!c||b.result)throw Error('Combat recommendation changed.');
+ if(c.source==='call')b.callIds=(b.callIds||[]).filter(x=>x!==id);
+ else b.legal[legalKey(c)]=false;
+ b.recommendation=null;return choose(s,b,rng);
+}
 function recordFact(s,b,id,field,value,rng=Math.random){
  const r=evaluate(s,b);
  if(r.status!=='metadata'||r.candidate.id!==id||r.field!==field|| (field==='initiative'? !Number.isInteger(value)||value<0||value>99:typeof value!=='boolean'))throw Error('Combat priority question changed.');
@@ -189,5 +197,5 @@ function finish(s,b){
  const rec={turn:s.turn,type:'combat-card-assistance',battleId:b.id,rounds:[...b.history,archive(b)],completedAt:new Date().toISOString()};
  (s.battles||(s.battles=[])).push(rec);s.activeBattle=null;return rec;
 }
-g.CombatEngine={contexts,calls,label,create,evaluate,choose,recordLegal,recordCalls,recordFact,commit,sorcerer,physicalDraw,roundComplete,nextRound,finish,resetAssessment,rank,facts};
+g.CombatEngine={contexts,calls,label,create,evaluate,choose,recordLegal,recordCalls,reject,recordFact,commit,sorcerer,physicalDraw,roundComplete,nextRound,finish,resetAssessment,rank,facts};
 })(window);

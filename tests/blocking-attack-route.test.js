@@ -1,0 +1,15 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm');
+const ctx={window:{}};vm.runInNewContext(fs.readFileSync(__dirname+'/../js/queller-engine.js','utf8'),ctx);
+const Q=ctx.window.QuellerEngine;
+const adjacency={A:['B','C'],B:['A','T'],C:['A','D'],D:['C','T'],T:['B','D']};
+const evalRoute=(graph=adjacency,opts={})=>Q.evaluateMovement({army:{id:'s',side:'shadow',region:'A',units:{regular:5}},target:'T',adjacency:graph,armies:[{id:'f',side:'free-peoples',region:'B'}],...opts});
+let r=evalRoute(adjacency,{assessBlockingAttack:()=>true});assert.equal(r.action,'attack');assert.equal(r.nextRegion,'B');assert.equal(r.target,'T');assert.equal(r.distance,2);assert.equal(r.clearDistance,3);
+r=evalRoute(adjacency,{assessBlockingAttack:()=>false});assert.equal(r.action,'move');assert.equal(r.nextRegion,'C');
+r=evalRoute({A:['B','C'],B:['A','T'],C:['A','T'],T:['B','C']},{assessBlockingAttack:()=>true});assert.equal(r.action,'move');assert.equal(r.nextRegion,'C');
+r=evalRoute({A:['B'],B:['A','T'],T:['B']},{assessBlockingAttack:()=>true});assert.equal(r.action,'attack');assert.equal(r.clearDistance,Infinity);
+r=evalRoute({A:['B'],B:['A','T'],T:['B']},{assessBlockingAttack:()=>false});assert.equal(r.status,'blocked');
+r=evalRoute(adjacency,{army:{id:'s',side:'shadow',region:'A',units:{regular:5}},armies:[],assessBlockingAttack:()=>true});assert.equal(r.action,'move');
+r=evalRoute(adjacency,{armies:[{side:'free-peoples',region:'B'},{side:'free-peoples',region:'T'}],assessBlockingAttack:(blocker,path)=>{assert.equal(blocker,'B');assert.equal(path.at(-1),'T');return true;}});assert.equal(r.nextRegion,'B');
+console.log('Blocking army path: shorter attack, equal detour, blocked route, empty route PASS');
