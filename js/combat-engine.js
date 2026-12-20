@@ -198,7 +198,7 @@ function finish(s,b){
  (s.battles||(s.battles=[])).push(rec);s.activeBattle=null;return rec;
 }
 /* Board-state recording for physically resolved battles. No simulated dice or casualties. */
-const boardKeys=['regular','elite','leadership','nazgul','captainsOfWest','faction'];
+const boardKeys=['regular','elite','leadership','nazgul','captainsOfWest','faction','combatBonus'];
 const armyUnits=a=>Number(a?.units?.regular||0)+Number(a?.units?.elite||0);
 const clone=x=>JSON.parse(JSON.stringify(x));
 const armyNations=a=>[...new Set([...(a.nations||[]),a.nation].filter(Boolean))];
@@ -230,6 +230,9 @@ function boardPreview(s,b,plan,adjacency,nationByRegion){
  const fail=reason=>({ok:false,reason}),link=b.board;if(!link)return fail('Link the armies first.');
  const next=clone({armies:s.armies,characters:s.characters||{},kings:s.kings||{},lords:s.lords||{},extraDice:s.extraDice||{},regionStatus:s.regionStatus||{},politicalStatus:s.politicalStatus||{},shadowVP:s.shadowVP||0});
  const participants=boardParticipants(s,b),changed=[];
+ const triggerRemoved=[...new Set(plan.triggerRemoved||[])];if(triggerRemoved.some(n=>!['Aragorn','Gandalf the White'].includes(n)||s.characters?.[n]?.status!=='in-play')||triggerRemoved.length&&!participants.some(a=>a.side==='free-peoples'))return fail('Only deployed Free Peoples bonus-die characters may be marked eliminated in this battle.');
+ for(const n of triggerRemoved){next.characters[n]={...next.characters[n],status:'removed'};delete next.characters[n].location;delete next.characters[n].attachedTo;}
+ 
  const at=link.attackerIds.map(id=>next.armies.find(a=>a.id===id)).filter(Boolean),df=link.defenderIds.map(id=>next.armies.find(a=>a.id===id)).filter(Boolean);
  if(!at.length&&!df.length)return fail('The battle armies have already been removed.');
  for(const orig of participants){
@@ -291,7 +294,7 @@ function boardPreview(s,b,plan,adjacency,nationByRegion){
  }
  // Resolve the siege flags only when the besieging or besieged side is eliminated.
  if(ending&&link.origin===link.target&&(!attackers.length||!defenders.length)){next.regionStatus[link.target]={...next.regionStatus[link.target],siege:'none'};}
- return {ok:true,state:next,record:{outcome,retreat:outcome==='retreat'?plan.retreat:null,advance:effectiveAdvance,forces:changed},ending};
+ return {ok:true,state:next,record:{outcome,retreat:outcome==='retreat'?plan.retreat:null,advance:effectiveAdvance,forces:changed,triggerRemoved},ending};
 }
 // A defender may withdraw before either side plays a combat card. No combat
 // round is archived or card consumed; only genuine stronghold overflow is removed.

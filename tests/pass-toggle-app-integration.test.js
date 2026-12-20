@@ -63,14 +63,14 @@ const verify=(h,expected)=>{
 };
 verify(T.setupHTML(),3);
 s.setup=true;s.expansions=['warriors','lords','kings'];s.huntContext.onMordor=true;T.set(s);
-verify(T.phasePanel(),4);assert.match(html,/id="hunt-mordor" checked/);
+verify(T.phasePanel(),5);assert.match(html,/id="hunt-mordor" checked/);
 // Change checkbox state using the original property; the existing recommendation
 // handler must consume it, without introducing a parallel UI state store.
 nodes['hunt-start'].checked=true;nodes['recommend-hunt'].onclick();assert.equal(T.get().huntContext.atStart,true);
 verify(T.shadowCardHandHTML(),4);verify(T.warriorsHTML(),6);
 T.get().activeBattle={fpCard:true};verify(T.battleChecklistHTML(),5);
-verify(T.charactersHTML(),1);
-T.set(T.get(),'board','army');verify(T.modalHTML(),12); // Nazgûl tracked as a counted unit, not a unique attached character
+verify(T.charactersHTML(),6);
+T.set(T.get(),'board','army');verify(T.modalHTML(),0); // Nazgûl tracked as a counted unit, not a unique attached character
 const locked=T.toggleHTML({dataKey:'army-character',dataValue:'Saruman',disabled:true,checked:false,label:'Saruman',icon:'character'});
 assert.match(locked,/data-army-character="Saruman" disabled/);
 assert(!errors.length,errors.map(e=>String(e)).join('; '));

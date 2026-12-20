@@ -608,7 +608,7 @@
   function previewFreePeoplesMoves({armies=[],characters={},regionStatus={},adjacency={},plans=[],mode='army'}={}){
     const fail=reason=>({ok:false,reason}),clone=x=>JSON.parse(JSON.stringify(x));
     const work=clone(armies),chars=clone(characters),movedIds=[],results=[];
-    const keys=['regular','elite','leadership','nazgul','captainsOfWest','faction'];
+    const keys=['regular','elite','leadership','nazgul','captainsOfWest','faction','combatBonus'];
     const count=u=>Number(u?.regular||0)+Number(u?.elite||0);
     const nations=a=>[...new Set([...(a.nations||[]),a.nation].filter(Boolean))];
     if(!['army','character'].includes(mode)||!Array.isArray(plans)||plans.length>(mode==='character'?1:2))return fail('Too many movements for this action die.');
