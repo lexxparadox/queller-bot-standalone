@@ -51,11 +51,28 @@ const captainCount=s=>s.dice.filter(d=>d.captainHunt).length;
 const eyeCount=s=>Math.max(0,Number(s.eyeActivation?.moved)||0);
 const huntTotal=s=>Math.max(0,Number(s.hunt)||0)+eyeCount(s)+captainCount(s);
 const actionKey=s=>[s.turn,s.fpActions?.length||0,s.dice.filter(d=>d.used&&!d.discarded).length,s.exceptionHistory?.filter(x=>x.turn===s.turn&&x.type==='corruption').length||0].join(':');
-function pendingAttempt(s){const d=s.kings?.corruptionDecision;return !!(s.phase==='shadow-actions'&&d?.turn===s.turn&&d.actionKey===actionKey(s)&&d.useEye&&d.target&&!d.resolved);}
+const resistance={Brand:2,Dain:4,Denethor:3,Theoden:3,Thranduil:4};
+function corruptionFocus(s){
+ const k=s.kings;if(!k)return null;
+ if(k.corruptionFocus&&k.sovereigns?.[k.corruptionFocus]?.status==='unawakened')return k.corruptionFocus;
+ return null;
+}
+function corruptionTargets(s){
+ const focus=corruptionFocus(s);
+ return Object.entries(s.kings?.sovereigns||{}).filter(([name,v])=>v.status==='unawakened'&&Number(v.corruptionLevel||0)<(resistance[name]||Infinity)&&Number(v.lastAttemptTurn||0)!==Number(s.turn)&&(!focus||name===focus)).map(([name])=>name);
+}
+function corruptionAvailable(s){return !!(s.expansions?.includes('kings')&&s.fpDice>0&&eyeCount(s)>=2&&corruptionTargets(s).length);}
+function pendingAttempt(s){const d=s.kings?.corruptionDecision;return !!(s.phase==='shadow-actions'&&d?.turn===s.turn&&d.actionKey===actionKey(s)&&d.useEye&&d.target&&!d.resolved&&corruptionAvailable(s)&&corruptionTargets(s).includes(d.target));}
 function corruption(s,decision,{status,level,tiles}){
  const d=decision,v=s.kings?.sovereigns?.[d?.target];
- if(s.phase!=='shadow-actions'||!s.expansions.includes('kings')||s.fpDice<1||eyeCount(s)<2||d!==s.kings.corruptionDecision||!d.useEye||d.resolved||d.turn!==s.turn||d.actionKey!==actionKey(s)||v?.status!=='unawakened'||v.lastAttemptTurn===s.turn||!['unawakened','corrupted'].includes(status)||!Number.isInteger(level)||level<0||!Number.isInteger(tiles)||tiles<0)return false;
- s.eyeActivation.moved--;v.status=status;v.corruptionLevel=level;v.corruptionTiles=tiles;v.lastAttemptTurn=s.turn;d.resolved=true;record(s,{type:'corruption',target:d.target,status,level,tiles});return true;
+ if(s.phase!=='shadow-actions'||!s.expansions.includes('kings')||s.fpDice<1||eyeCount(s)<2||d!==s.kings.corruptionDecision||!d.useEye||d.resolved||d.turn!==s.turn||d.actionKey!==actionKey(s)||v?.status!=='unawakened'||!corruptionTargets(s).includes(d.target)||v.lastAttemptTurn===s.turn||!['unawakened','corrupted'].includes(status)||!Number.isInteger(level)||level<0||!Number.isInteger(tiles)||tiles<0)return false;
+ const threshold=resistance[d.target];if(threshold&&((status==='corrupted')!==(level>=threshold)))return false;
+ if(level<Number(v.corruptionLevel||0)||tiles<Number(v.corruptionTiles||0)&&status!=='corrupted')return false;
+ const previousLevel=Number(v.corruptionLevel||0),previousTiles=Number(v.corruptionTiles||0);
+ s.eyeActivation.moved--;v.status=status;v.corruptionLevel=level;v.corruptionTiles=status==='corrupted'?0:tiles;v.lastAttemptTurn=s.turn;d.resolved=true;
+ if(status==='corrupted'){s.kings.corruptionFocus=null;v.location=({Brand:'Dale',Dain:'Erebor',Denethor:'Minas Tirith',Theoden:'Edoras',Thranduil:'Woodland Realm'})[d.target]||v.location;}
+ else s.kings.corruptionFocus=d.target;
+ record(s,{type:'corruption',target:d.target,status,level,tiles,previousLevel,previousTiles,eyeSpent:1,eyesRemaining:eyeCount(s)});return true;
 }
 function switchWitch(s,id){
  const d=s.dice.find(x=>x.id===id),w=s.characters?.['Witch-king'];
@@ -86,5 +103,5 @@ function blocking(s,id,name,reason){
  if(s.phase!=='shadow-actions'||s.activeBattle||used(d)||String(d.symbol).startsWith('Eye')||!name?.trim()||!reason?.trim()||s.dice.some(x=>!x.used&&!x.discarded&&x.armyMovesUsed>0))return false;
  d.used=true;record(s,{type:'blocking-card',dieId:id,card:name.trim().slice(0,100),action:reason.trim().slice(0,120)});return true;
 }
-g.ExceptionEngine={faces,active,options,convert,undo,spendConversions,sorcery,lore,has,captainCandidates,captain,captainCount,eyeCount,huntTotal,actionKey,pendingAttempt,corruption,switchWitch,declare,recruitUgluk,blocking,record};
+g.ExceptionEngine={faces,active,options,convert,undo,spendConversions,sorcery,lore,has,captainCandidates,captain,captainCount,eyeCount,huntTotal,actionKey,pendingAttempt,corruption,resistance,corruptionFocus,corruptionTargets,corruptionAvailable,switchWitch,declare,recruitUgluk,blocking,record};
 })(window);

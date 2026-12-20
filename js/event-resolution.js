@@ -66,7 +66,7 @@ const extra={
  'warriors:strategy:10':['table','Place in play to protect Shadow-controlled strongholds from Free Peoples Faction attacks and entry; ordinary army attacks remain legal.'],
  'warriors:strategy:11':['winged','Recruit a Nazgûl into each eligible army already containing a Nazgûl (Witch-king alone does not qualify), as reserves allow.'],
  'kings:character:25':['table','Place in play. Sovereigns cannot awaken or remove Corruption until this card leaves play.'],
- 'kings:character:26':['manual','Attempt corruption against a qualifying unawakened, uncorrupted Sovereign near a Nazgûl. Requires at least one Eye; use the printed tile procedure without counting against normal once-per-turn attempts.'],
+ 'kings:character:26':['manual','Attempt corruption against a qualifying unawakened, uncorrupted Sovereign near a Nazgûl. Requires at least one Eye; this Event uses the remaining Eye count rather than spending an additional normal corruption-action Eye. Use the printed tile procedure; normal once-per-turn attempts are unaffected.'],
  'kings:strategy:1':['manual','Resolve hits against each unbesieged Elven stronghold army; 6s hit, or 5+ with at least two corrupted Sovereigns. Verify the printed eligibility condition.'],
  'kings:strategy:3':['table','Place in play if Denethor is not awakened. Block Free Peoples Combat cards at Minas Tirith and Denethor’s region; no ordinary Leader is removed.'],
  'kings:strategy:5':['table','Place in play. Restrict passive-nation Muster advancement and ordinary Muster awakening of Sovereigns until the removal condition is met.'],
@@ -98,6 +98,107 @@ const factions=[
  'Draw three Faction Event cards; recycle the Faction deck when necessary.'
 ];
 const desc=c=>{const [e,d,n]=String(c?.id||'').split(':');const a=e==='base'?(d==='character'?C:A)[+n-1]:extra[c?.id]||(e==='warriors'&&d==='faction'&&factions[+n-1]?[[3,10,14].includes(+n)?'table':'manual',factions[+n-1]]:null);return a?{kind:a[0],instruction:a[1]}:{kind:'manual',instruction:'Use the printed Event effect and record the resulting board changes.'};};
+// Practical legality/target notes separate from the effect transaction. These
+// are original summaries, not card scans or verbatim card text.
+const baseCharacterChecks=[
+ 'No board target is required. Set the tile aside until Mordor, or add it to the pool immediately if the Fellowship is already there.',
+ 'No board target is required. Set the tile aside until Mordor, or add it to the pool immediately if already in Mordor.',
+ 'No target is required; the special tile cannot be added twice.',
+ 'No target is required; the special tile cannot be added twice.',
+ 'Fellowship must be outside a Free Peoples Settlement; check that a Hunt draw is possible.',
+ 'Same location restriction as Orc Patrol. Damage goes straight to Corruption, not a Companion casualty.',
+ 'Fellowship must be outside a Free Peoples Settlement. Randomly select an available Companion if damage must be absorbed.',
+ 'Fellowship must be outside a Free Peoples Settlement. Check whether Gollum is guide before rolling.',
+ 'Fellowship progress must be at least one; select actual Nazgûl routes and observe their movement restrictions.',
+ 'Fellowship progress must be at least one; select a legally adjacent destination, not a Mordor Track step.',
+ 'Fellowship progress must be at least one. Move the Nazgûl first and verify a Nazgûl finishes at the Fellowship.',
+ 'Fellowship must be revealed. No random damage roll is required.',
+ 'Fellowship must be revealed. Check remaining Companions or Gollum as guide; the Free Peoples chooses the casualty/damage option.',
+ 'Fellowship must be revealed. Check remaining Companions and valid Hunt tiles, or Gollum as guide.',
+ 'Keep in play for a later Companion loss; account for the declaration removal condition.',
+ 'Keep in play for a future Hunt roll; declaration at an eligible Elven settlement removes it.',
+ 'Keep in play for the Moria-related Hunt effect; the Combat half may instead be used when legal.',
+ 'Check the other unused eligible dice in the action pool. Do not convert the die used for this card or a Faction die.',
+ 'An army containing Nazgûl needs an enemy army in its own or a directly connected region. Count Nazgûl figures for this effect, not the combined leadership of unrelated Minions.',
+ 'Witch-king in play and with the attacking army, already besieging the target stronghold. The units must be permitted to attack.',
+ 'Saruman in play. Bonus draw requires an Event die used to play an Event; it is not triggered by ordinary drawing.',
+ 'Saruman in play and Rohan still passive. This card ceases to help when the required activation occurs.',
+ 'Check at least one legal, useful Nazgûl-led move or attack. Attack only with eligible nations; do not treat an occupied enemy region as an ordinary move.',
+ 'Witch-king in play. Check Nazgûl reserves, legal placement and whether his army can move or attack.'
+];
+const baseStrategyChecks=[
+ 'Shadow must control an Elven stronghold. Count Elven Army units separately in each non-besieged Elven stronghold region.',
+ 'Saruman in play, an Isengard Army unit with the besieging army, and a legal siege attack.',
+ 'Minas Tirith must be besieged by Shadow. Check an ordinary Free Peoples Leader is present.',
+ 'All three Shadow nations must be At War. Check actual Free Peoples unused Will of the West faces; dice totals alone cannot establish this.',
+ 'At least one passive Free Peoples nation for a useful restriction. Discard when a Free Peoples nation advances from an attack or Companion ability.',
+ 'Fellowship or a Companion within the borders of a Free Peoples nation not At War. Check a political step is available and the nation has a figure to lose.',
+ 'Choose two existing friendly armies; the source travels at most three steps, through free regions, into the other, which cannot be besieged.',
+ 'Choose up to two moving armies, each up to two steps, each ending with another unbesieged Shadow army. Check intermediate regions and stacking.',
+ 'All Shadow nations At War; choose up to four distinct legally mobile armies.',
+ 'Southrons & Easterlings At War; select the army at Umbar and a valid coastal Gondor destination.',
+ 'Isengard At War, free region adjacent to Dunland, two available Regulars. Check any optional transfer from Dunland.',
+ 'Witch-king in play; Angmar free for recruitment and figures available.',
+ 'Isengard At War; choose a legal army region and figure from reserve.',
+ 'Sauron At War; choose a legal army region and figure from reserve.',
+ 'Sauron At War; choose two existing Sauron Regulars and available Elite replacements.',
+ 'Saruman in play; check the two Dunland settlements and Orthanc are legal recruitment locations.',
+ 'Choose three distinct legal Southrons & Easterlings settlements with reserve space.',
+ 'Aragorn in play; Minas Morgul legal for recruitment, Sauron reserves available.',
+ 'Choose Mount Gram or Moria; legal placement and at least some available Sauron figures.',
+ 'Check legal placement at Dol Guldur and Mount Gundabad, and the Sauron reserve.',
+ 'Southrons & Easterlings At War; verify the region is free, on the eastern edge and belongs to that nation.',
+ 'Check allowed recruitment in Angmar, Ettenmoors, Weather Hills and Trollshaws.',
+ 'All Shadow nations At War; verify both recruitment regions and reserves.',
+ 'Choose three separate eligible Sauron strongholds; verify reserve and stacking.'
+];
+const expansionChecks={
+ 'lords:character:17':'Balrog must be in play. If inactive, activate; if active, check a legal two-region solo move or army movement/attack.',
+ 'lords:character:25':'Sméagol must guide the Fellowship. The ongoing effect triggers only when an eligible Sméagol tile is drawn during the Hunt; the two points are direct Corruption.',
+ 'lords:character:26':'Check the selected Keeper result is Eye. A chosen rolled Shadow die can be changed once per turn while this card is active; record the new face during the roll.',
+ 'lords:character:27':'Check the Fellowship declaration/reveal at the relevant Shadow stronghold. Resolve the actual additional Hunt effect rather than assuming normal movement.',
+ 'lords:character:28':'Witch-king version and participation matter. Eligible used Character results enter the Hunt Box as non-Eye dice; they cannot pay a normal Sovereign corruption attempt.',
+ 'lords:strategy:25':'Choose Dol Guldur and count Nazgûl leadership, not figures. Recruitment may occur under siege; check stacking before the optional army move or attack.',
+ 'lords:strategy:26':'Target an enemy army in or adjacent to a Sauron stronghold, not Orthanc or Umbar. Casualties do not advance politics. Recruit adjacent to the original target location, not in it; use a legally free region.',
+ 'warriors:character:1':'Ent and Eagle Faction Event and Call to Battle cards are blocked while active; the Army of the Dead is not blocked.',
+ 'warriors:strategy:10':'Protect every Shadow-controlled stronghold, including conquered ones, from Free Peoples Faction entry/attacks. This does not stop normal army attacks.',
+ 'warriors:strategy:11':'Count armies with at least one actual Nazgûl; the Witch-king on his own is insufficient. If reserve is limited, choose eligible armies.',
+ 'kings:character:25':'While active, no Sovereign awakening or corruption-tile removal, including by other Events. Check the removal opportunity when a Companion is with a non-corrupted Sovereign.',
+ 'kings:character:26':'At least one Eye in the Hunt Box; choose an unawakened, uncorrupted Sovereign sharing a region with or adjacent to a Nazgûl (Witch-king qualifies). This card uses a different corruption procedure from the normal Eye action; it does not consume the normal once-per-turn opportunity. Record actual totals in Kings.',
+ 'kings:strategy:1':'At least one Elven stronghold controlled by Shadow OR at least one corrupted Sovereign. If two or more Sovereigns are corrupted, hits succeed on 5+; otherwise only 6. Count Elven units at each unbesieged Elven stronghold, maximum five dice there.',
+ 'kings:strategy:3':'Denethor must not be awakened. Keep on table; blocks Free Peoples Combat cards at Minas Tirith and Denethor’s current region. Do not eliminate a Leader as in the base version.',
+ 'kings:strategy:5':'Restricts passive-nation advancement and awakening with an ordinary Muster, not all Ruler die options. Check table removal when a Nation advances due to attack or Companion ability.',
+ 'kings:strategy:6':'Fellowship or Companion within a relevant Free Peoples Nation below war; move the political counter back and remove one unit. If a qualifying Sovereign corruption tile is drawn, record it in Kings; this does not count as a normal attempt.',
+ 'kings:strategy:18':'Check Aragorn and the Kings-specific Sovereign clause on the physical card. Recruit in Minas Morgul according to that clause and record actual Regulars and Nazgûl; the base version would add five Regulars and one Nazgûl.',
+ 'kings:strategy:25':'Keep on table; converts one eligible Muster into an Event result per turn. Record the conversion before spending that die.',
+ 'kings:strategy:26':'Target the eligible army and apply the actual casualty outcome (not a battle or a political advance). Awakened Companions and corrupted Sovereigns remain if units are wiped; ordinary Leaders and unawakened Sovereigns do not.'
+};
+const factionChecks=[
+ 'If not yet in play, add one Corsair to future setup; if in play, recruit in Umbar even under siege. Corsairs moving on their own cannot carry troops.',
+ 'If not yet in play, add one Corsair to future setup; if in play, recruit in Umbar even under siege. Corsairs moving on their own cannot carry troops.',
+ 'Corsairs must be in play. Damage can be inflicted only if Fellowship is at sea, in Gondor, Osgiliath or West Harondor; sacrifice an eligible Corsair from the board. The ordinary Hunt damage protections can apply.',
+ 'Corsairs transport up to two Army units per figure along legal connected regions; no other Faction figures transported. Verify target and stacking, and do not transport besieged troops out.',
+ 'Corsairs transport up to two Army units per figure along legal connected regions; no other Faction figures transported. Verify target and stacking, and do not transport besieged troops out.',
+ 'Before entry add one Dunlending to setup; after entry recruit only in free Dunland regions. If a region is conquered it cannot recruit there.',
+ 'Before entry add one Dunlending to setup; after entry recruit only in free Dunland regions. If a region is conquered it cannot recruit there.',
+ 'Use existing Dunlendings and a legal opposing target; participating Dunlendings count as Isengard Regulars only for this battle.',
+ 'Use existing Dunlendings and a legal opposing target; participating Dunlendings count as Isengard Regulars only for this battle.',
+ 'While active, Dunlendings assist qualifying Hunt re-rolls and can be casualties in Ent attacks. Their combat contribution is conditional, not ordinary regular units.',
+ 'The Spiders may act before entering play only as permitted by the setup rules. Do not add Shelob’s special tile twice or after permanent removal.',
+ 'Spiders cannot pass through enemy armies or forbidden Free Peoples settlements. Check a Fellowship region they can legally reach before drawing a Hunt tile.',
+ 'Choose legal Spider locations; check whether the Fellowship can be reached and whether ordinary Hunt protections affect this damage.',
+ 'Spiders count in the stacking cap and may contribute Hunt re-rolls while the card remains active.',
+ 'Before entry update setup; after entry recruit in Dol Guldur or Minas Morgul even under siege. Follow Spider movement restrictions.',
+ 'Check a useful Faction card in the discard pile; this Event can be played even if factions are absent.',
+ 'Check a useful Faction card in the discard pile; this Event can be played even if factions are absent.',
+ 'Draw from the Faction deck, replenishing it from discards as required. Check hand limit and deck exhaustion.',
+ 'Draw from the Faction deck, replenishing it from discards as required. Check hand limit and deck exhaustion.',
+ 'Draw from the Faction deck, replenishing it from discards as required. Check hand limit and deck exhaustion.'
+];
+function guidance(c){
+ const [e,d,n]=String(c?.id||'').split(':'),i=Number(n)-1;
+ return e==='base'?(d==='character'?baseCharacterChecks:baseStrategyChecks)[i]:e==='warriors'&&d==='faction'?factionChecks[i]:expansionChecks[c.id]||'Confirm any edition-specific conditions that are not recorded.';
+}
 const h=['die, stop','Eye, reveal, stop','3, stop','1, reveal, stop'];
 const n=v=>Number(v)||0, names=a=>a.nations?.length?a.nations:a.nation?[a.nation]:[], units=()=>({regular:0,elite:0,leadership:0,nazgul:0,captainsOfWest:0,faction:0});
 const fail=reason=>({ok:false,reason});
@@ -199,5 +300,5 @@ function prepare(s,c,die,answers={},newId=()=>crypto.randomUUID()){
 }
 // Apply only validated changed fields. Preserve the current card/die transaction objects.
 function apply(s,result){if(!result?.ok||result.manual)return false;for(const [k,v] of Object.entries(result.patch||{})){if(k==='dice'){for(const d of v){const current=s.dice.find(x=>x.id===d.id);if(current)Object.assign(current,d);}}else s[k]=v;}return true;}
-g.EventResolution={desc,model,prepare,apply,syncTiles};
+g.EventResolution={desc,guidance,model,prepare,apply,syncTiles};
 })(window);

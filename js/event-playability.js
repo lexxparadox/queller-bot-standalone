@@ -109,7 +109,21 @@ function assess(s,c,die=null){
   else if(n===28){check(wk(s));manual('Confirm the required Witch-king version, Fellowship guide and table-effect conditions.');}
   else covered=false;break;
  case 'lords:strategy':manual('Confirm the expansion-specific army, figure and movement/attack prerequisites.');break;
- case 'kings:strategy':case 'kings:character':manual('Confirm the Kings version’s Sovereign/corruption and printed effect conditions; base-card prerequisites are not assumed.');break;
+ case 'kings:character':
+  if(n===26){
+   const sovereigns=Object.values(s.kings?.sovereigns||{});
+   if(sovereigns.length&&!sovereigns.some(v=>v.status==='unawakened'))blocked='No unawakened, uncorrupted Sovereign remains.';
+   if(s.phase==='shadow-actions'&&s.eyeActivation&&Number(s.eyeActivation.moved||0)<1)blocked='No rolled Eye remains for this Event’s tile draw.';
+   manual('Check a qualifying Sovereign in or next to a Nazgûl region (including the Witch-king). The Event is separate from the normal Eye action.');
+  }else if(n===25)manual('Check whether the table restriction on awakening and removing Sovereign corruption will be useful.');
+  else manual('Check the edition-specific Sovereign condition.');
+  break;
+ case 'kings:strategy':
+  if(n===1){const elves=controlElves(s),recorded=Object.values(s.kings?.sovereigns||{}),corrupted=recorded.length?recorded.some(v=>v.status==='corrupted'):null;check(tri(any([elves.known,corrupted]),'An Elven stronghold is controlled or a Sovereign corrupted','Neither prerequisite is recorded','Check Elven stronghold ownership or corrupted Sovereigns.'));manual('Check Elven armies outside siege; two corrupted Sovereigns improve the hit threshold.');}
+  else if(n===3){const v=s.kings?.sovereigns?.Denethor;if(v?.status==='awakened')blocked='Denethor is awakened.';manual('Confirm the Minas Tirith / Denethor region table effect is eligible and useful.');}
+  else if(n===25)manual('Check whether a later Muster-to-Event conversion will be useful.');
+  else manual('Confirm the specific Kings version conditions shown in the effect guide.');
+  break;
  case 'warriors:character':case 'warriors:strategy':manual('Confirm the Warriors replacement card’s faction and printed effect conditions.');break;
  case 'warriors:faction':
   if([3,4,5,8,9].includes(n)&&c.faction){const f=s.warriors?.factions?.[c.faction];check(tri(typeof f?.inPlay==='boolean'?f.inPlay:null,c.faction+' in play',c.faction+' is not in play; no eligible faction effect','Check whether '+c.faction+' is in play.'));}

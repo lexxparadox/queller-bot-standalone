@@ -14,27 +14,27 @@ const calls=[
  ['spiders-webs','Webs of Shadow','Giant Spiders',7,'Confirm an eligible Spider and possible additional hit.']
 ].map(([id,name,faction,initiative,hint])=>({id:'call:'+id,name,combatName:name,faction,initiative,source:'call',hint}));
 const hints={
- 'One for the Dark Lord':'Defending army shares a region with the Fellowship.',
- 'Cruel as Death':'At least two usable Nazgûl leadership points can be forfeited for a combat bonus.',
- 'They are Terrible':'At least one usable Nazgûl leadership point can be forfeited for a reroll bonus.',
- 'Dread and Despair':'Usable Nazgûl leadership can be forfeited to reduce opposing combat dice.',
- 'Foul Stench':'Nazgûl leadership must be present and sufficient to deny an opposing leader reroll.',
- 'Black Breath':'Nazgûl present; a useful opposing leader or Companion target and possible leader-reroll hit.',
- 'Words of Power':'Nazgûl present; an opposing Companion whose ability or leadership matters.',
- 'Durin’s Bane':'Defending army within two regions of Moria; verify all edition-specific restrictions.',
- 'Devilry of Orthanc':'Isengard army unit present; defender is inside a stronghold.',
- 'Deadly Strife':'Both sides benefit from improved combat and leader-roll odds; check that this helps Shadow.',
- 'Desperate Battle':'Both sides benefit from improved combat and leader-roll odds; check that this helps Shadow.',
- 'Onslaught':'Shadow can sacrifice units for a further attack without making its army passive.',
- 'Relentless Assault':'Shadow can absorb optional self-inflicted hits while remaining aggressive.',
- 'Great Host':'Shadow could retain at least double the enemy army-unit count after losses.',
- 'Mûmakil':'Southrons & Easterlings elite in battle; bonuses can apply at initiative 3 and 5.',
- 'Swarm of Bats':'Cancels the opposing combat card; if none was played, can improve Shadow leader rerolls.',
- 'We Come to Kill':'Shadow elite in battle, with a useful opportunity for the later elite attack.',
- 'Fear of their Masters':'Verify Minion presence, usable leadership and the risk of stronger enemy hits.',
- 'Servant of the Shadow':'Verify an eligible Minion with usable leadership and the card conditions.',
- 'Battle Is Vain':'Verify usable Nazgûl leadership and opposing leadership to negate.',
- 'His Power Waxes':'Verify a relevant Sovereign in battle and its current status.'
+ 'One for the Dark Lord':'Defending army shares the Fellowship region. Benefit: +1 on Shadow combat dice and leader re-rolls this round.',
+ 'Cruel as Death':'At least two usable Nazgûl leadership points. Give up two points for +1 to Shadow combat dice; fewer leader re-rolls remain.',
+ 'They are Terrible':'At least one usable Nazgûl leadership point. Give up one point to improve each Shadow leader re-roll by +1.',
+ 'Dread and Despair':'At least one usable Nazgûl leadership point. Before combat, give up chosen leadership points; Free Peoples rolls one fewer combat die for each, minimum one die. Lost leadership also reduces Shadow re-rolls.',
+ 'Foul Stench':'At least one usable Nazgûl leadership point. If their total equals or exceeds all opposing leadership, cancel the Free Peoples leader re-roll.',
+ 'Black Breath':'Nazgûl participating. If Shadow produces a leader re-roll hit, eliminate a participating enemy Leader in addition to normal damage; alternatively remove a Companion whose level is no higher than those hits.',
+ 'Words of Power':'Nazgûl in battle. Pick a participating Companion whose abilities matter; cancel that Companion’s abilities and leadership this round.',
+ 'Durin’s Bane':'Defender within two regions of Moria (Lords variant also permits a participating Balrog). Before ordinary combat, roll three extra dice hitting on 4+ and apply these casualties immediately.',
+ 'Devilry of Orthanc':'An Isengard unit participates and the defender is inside a stronghold. Shadow adds +1 to its combat rolls.',
+ 'Deadly Strife':'Both sides get +2 on combat dice and leader re-rolls. Compare benefits before committing.',
+ 'Desperate Battle':'Both sides get +1 on combat dice and leader re-rolls. Compare benefits before committing.',
+ 'Onslaught':'After normal casualties, optionally take up to four hits on Shadow. Roll one die per self-hit; each 4+ damages the enemy. Never make Queller passive to pay the cost.',
+ 'Relentless Assault':'Before combat take zero, one or two self-hits. Each gives +1 to Shadow combat dice this round. Never make Queller passive to pay.',
+ 'Great Host':'After normal casualties, if Shadow has at least twice as many Army units as the opponent, inflict an automatic extra hit.',
+ 'Mûmakil':'A Southrons & Easterlings Elite participates. +1 to Shadow combat dice (initiative 3); after leader re-rolls, if Shadow inflicted more total hits, add another hit (initiative 5).',
+ 'Swarm of Bats':'At initiative 0 cancel the Free Peoples Combat card; if none was played, Shadow gains +1 on leader re-rolls instead.',
+ 'We Come to Kill':'At least one Shadow Elite participates. After ordinary casualties, roll one die per surviving Elite, max five; each 5+ deals an additional hit.',
+ 'Fear of their Masters':'Minion participating. Forfeit all usable Shadow leadership for +2 on combat dice; opposing unmodified sixes cause an extra hit, including on leader re-rolls.',
+ 'Servant of the Shadow':'Participating Minion must have usable leadership to give up. Cancelled Nazgûl leadership cannot be used as a cost. Check the expansion card’s precise bonus before confirming.',
+ 'Battle Is Vain':'Check participating Nazgûl leadership and opposing leadership that can be nullified. Verify the expansion card’s exact effect and timing.',
+ 'His Power Waxes':'A Sovereign of any status affects this battle; a corrupted Sovereign takes precedence over non-corrupted ones if both are present. Corrupted Sovereigns are unaffected by battle casualties. Check the precise bonus on the card.'
 };
 const label={retreat:'Retreat decision',defense:'Defending',sortie:'Sortie',witch:'Witch-king, first attacking round',attack:'Attack',table:'Use card already in play'};
 const isOrdinary=c=>['character','strategy'].includes(c.deck)&&c.type!=='faction';
@@ -293,9 +293,41 @@ function boardPreview(s,b,plan,adjacency,nationByRegion){
  if(ending&&link.origin===link.target&&(!attackers.length||!defenders.length)){next.regionStatus[link.target]={...next.regionStatus[link.target],siege:'none'};}
  return {ok:true,state:next,record:{outcome,retreat:outcome==='retreat'?plan.retreat:null,advance:effectiveAdvance,forces:changed},ending};
 }
+// A defender may withdraw before either side plays a combat card. No combat
+// round is archived or card consumed; only genuine stronghold overflow is removed.
+function canWithdraw(s,b){
+ const l=b.board,rs=s.regionStatus?.[l?.target];
+ return !!(l&&!b.result&&!b.fpChoice&&l.origin!==l.target&&rs?.stronghold==='yes'&&(!rs.siege||rs.siege==='none')&&(!rs.owner||rs.owner!==l.attackerSide)&&boardParticipants(s,b).some(a=>l.defenderIds.includes(a.id)&&armyUnits(a)>0));
+}
+function withdrawalPreview(s,b,advance,units,adjacency,nationByRegion){
+ if(!canWithdraw(s,b))return {ok:false,reason:'Withdrawal is no longer available before cards are played.'};
+ const plan=boardDraft(s,b);plan.outcome=advance?'stronghold':'stop';plan.advance=!!advance;
+ if(advance){
+  for(const a of boardParticipants(s,b).filter(a=>b.board.defenderIds.includes(a.id))){
+   const chosen=units?.[a.id]||a.units;
+   if(boardKeys.some(k=>!Number.isInteger(Number(chosen[k]||0))||Number(chosen[k]||0)<0||Number(chosen[k]||0)>Number(a.units[k]||0)))return {ok:false,reason:'Only existing defending units can be retained.'};
+   for(const k of boardKeys.slice(2))if(Number(chosen[k]||0)!==Number(a.units[k]||0))return {ok:false,reason:'Withdrawal does not remove leaders or characters.'};
+   plan.units[a.id]={...chosen};
+  }
+  const total=boardParticipants(s,b).filter(a=>b.board.defenderIds.includes(a.id)).reduce((n,a)=>n+armyUnits(a),0);
+  const surviving=Object.values(plan.units).reduce((n,u)=>n+armyUnits({units:u}),0)-boardParticipants(s,b).filter(a=>b.board.attackerIds.includes(a.id)).reduce((n,a)=>n+armyUnits(a),0);
+  if(surviving!==Math.min(5,total))return {ok:false,reason:'Retain exactly five defending Army units, or all units if fewer than five.'};
+  if(boardParticipants(s,b).some(a=>b.board.defenderIds.includes(a.id)&&armyUnits({units:plan.units[a.id]})===0))return {ok:false,reason:'Combine defending army records before removing all units from one record; leaders are not casualties.'};
+ }
+ const result=boardPreview(s,b,plan,adjacency,nationByRegion);
+ if(result.ok)result.record.preCombatWithdrawal=true;
+ return result;
+}
+function finishWithdrawal(s,b,result){
+ if(s.activeBattle!==b||!result?.ok||!canWithdraw(s,b))throw Error('Withdrawal is not ready.');
+ battlePolitics(result.state,b);
+ Object.assign(s,result.state);b.board.withdrawal={beforeRound:b.round,...result.record};
+ const rec={turn:s.turn,type:'combat-card-assistance',battleId:b.id,rounds:[...b.history],board:clone(b.board),completedAt:new Date().toISOString()};
+ (s.battles||(s.battles=[])).push(rec);s.activeBattle=null;return rec;
+}
 function boardCommit(s,b,result){
  if(!result?.ok)throw Error(result?.reason||'Battle result is not valid.');
  Object.assign(s,result.state);b.board.roundResults=b.board.roundResults||[];b.board.roundResults.push({round:b.round,...result.record});delete b.boardDraft;
 }
-g.CombatEngine={contexts,calls,label,create,evaluate,choose,recordLegal,recordCalls,reject,recordFact,commit,sorcerer,physicalDraw,roundComplete,nextRound,finish,resetAssessment,rank,facts,boardLink,boardParticipants,boardDraft,boardPreview,boardCommit,battlePolitics,advanceNation};
+g.CombatEngine={contexts,calls,label,create,evaluate,choose,recordLegal,recordCalls,reject,recordFact,commit,sorcerer,physicalDraw,roundComplete,nextRound,finish,resetAssessment,rank,facts,boardLink,boardParticipants,boardDraft,boardPreview,boardCommit,battlePolitics,advanceNation,canWithdraw,withdrawalPreview,finishWithdrawal};
 })(window);
