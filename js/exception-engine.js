@@ -5,7 +5,7 @@ const active=(s,id)=>!!s.cardDecks?.table.some(c=>c.id===id);
 const used=(d)=>!d||d.used||d.discarded||d.specialNotChosen||d.committedAction||d.armyMovesUsed>0;
 const ordinary=d=>['standard','ruler'].includes(d.kind||'standard');
 const muster=d=>['Muster','Army / Muster','Muster / Army','Character / Muster','Muster / Character'].includes(d.symbol);
-const faces={standard:['Army','Muster','Character','Event','Army / Muster','Eye'],ruler:['Army','Muster','Character','Event','Army / Muster','Character / Muster','Eye'],faction:['Recruit Faction','Play / Draw Faction Event','Recruit / Play Faction Event','Recruit / Draw Faction Event','Eye','Wild Faction'],'lesser-balrog':['Character + Remove','Use Balrog','Muster','Card Draw','Eye + Remove'],'lesser-gothmog':['Army + Remove','Army','Muster','Card Draw','Eye + Remove']};
+const faces={standard:['Army','Muster','Character','Event','Army / Muster','Eye'],ruler:['Army','Muster','Character','Event','Army / Muster','Eye'],faction:['Recruit Faction','Play / Draw Faction Event','Recruit / Play Faction Event','Recruit / Draw Faction Event','Eye','Wild Faction'],'lesser-balrog':['Character + Remove','Use Balrog','Muster','Card Draw','Eye + Remove'],'lesser-gothmog':['Army + Remove','Army','Muster','Card Draw','Eye + Remove']};
 const record=(s,e)=>{s.exceptionHistory=s.exceptionHistory||[];s.exceptionHistory.push({turn:s.turn,...e});};
 const has=(s,type)=>!!s.exceptionHistory?.some(e=>e.turn===s.turn&&e.type===type);
 const inPlay=(s,n)=>s.characters?.[n]?.status==='in-play';

@@ -241,7 +241,7 @@ function boardPreview(s,b,plan,adjacency,nationByRegion){
   const counts=Object.fromEntries(boardKeys.map(k=>[k,Number(u[k]||0)])),o=orig.units||{};
   if(boardKeys.some(k=>!Number.isInteger(counts[k])||counts[k]<0)||counts.elite>Number(o.elite||0)||counts.regular>Number(o.regular||0)+Number(o.elite||0)-counts.elite||boardKeys.slice(2).some(k=>counts[k]>Number(o[k]||0)))return fail('Remaining figures exceed original figures or legal Elite reductions.');
   const removed=[...new Set(plan.removed?.[orig.id]||[])];if(removed.some(n=>!(orig.attachedCharacters||[]).includes(n)))return fail('A removed character is not attached to this force.');
-  const wiped=counts.regular+counts.elite===0,eliminated=wiped?[...(orig.attachedCharacters||[])]:removed;
+  const wiped=counts.regular+counts.elite===0,eliminated=wiped?[...(orig.attachedCharacters||[])].filter(n=>n!=='Saruman'):removed;
   a.units=wiped?Object.fromEntries(boardKeys.map(k=>[k,0])):counts;a.attachedCharacters=(orig.attachedCharacters||[]).filter(n=>!eliminated.includes(n));delete a.valueData;updateChars(next,a,eliminated);
   changed.push({armyId:a.id,side:a.side,region:a.region,before:clone(o),after:clone(a.units),removedCharacters:eliminated});
  }
@@ -258,9 +258,9 @@ function boardPreview(s,b,plan,adjacency,nationByRegion){
  function relocate(xs,to,cap=10,besiege=false){
   if(!xs.length)return 'No surviving force to move.';
   const ids=new Set(xs.map(a=>a.id)),other=next.armies.filter(a=>a.region===to&&!ids.has(a.id)),friends=other.filter(a=>a.side===xs[0].side);
-  if(!besiege&&other.some(a=>a.side!==xs[0].side))return 'The destination contains an opposing army.';
+  if(!besiege&&other.some(a=>a.side!==xs[0].side&&armyUnits(a)>0))return 'The destination contains an opposing army.';
   if(sum(xs)+sum(friends)>cap)return 'The destination would exceed its stacking limit. Record the physical excess removals.';
-  for(const a of xs){a.region=to;updateChars(next,a);}
+  for(const a of xs){const fixed=(a.attachedCharacters||[]).filter(n=>n==='Saruman'||n==='Balrog'&&!next.lords?.balrog?.active);for(const n of fixed){const c=charState(next,n);if(c){c.location=a.region;delete c.attachedTo;}}a.attachedCharacters=(a.attachedCharacters||[]).filter(n=>!fixed.includes(n));a.region=to;updateChars(next,a);}
   const all=[...friends,...xs];if(all.length>1){
    const dest=all[0];for(const a of all.slice(1)){for(const k of boardKeys)dest.units[k]=Number(dest.units[k]||0)+Number(a.units[k]||0);dest.nations=[...new Set([...armyNations(dest),...armyNations(a)])];dest.nation=dest.nations.length===1?dest.nations[0]:'';dest.attachedCharacters=[...new Set([...(dest.attachedCharacters||[]),...(a.attachedCharacters||[])])];next.armies=next.armies.filter(x=>x.id!==a.id);}delete dest.valueData;updateChars(next,dest);
   }
@@ -269,7 +269,7 @@ function boardPreview(s,b,plan,adjacency,nationByRegion){
  const rs=next.regionStatus[link.target]||{};
  if(outcome==='retreat'){
   const to=plan.retreat,side=defenders[0].side,dest=next.regionStatus[to]||{};
-  if(!(adjacency[link.target]||[]).includes(to)||to===link.origin||next.armies.some(a=>a.region===to&&a.side!==side)||['city','town','stronghold'].includes(dest.settlementType)&&dest.owner&&dest.owner!==side&&dest.owner!=='neutral'||dest.siege&&dest.siege!=='none')return fail('Select a legally accessible neighbouring retreat region.');
+  if(!(adjacency[link.target]||[]).includes(to)||to===link.origin||next.armies.some(a=>a.region===to&&a.side!==side&&armyUnits(a)>0)||['city','town','stronghold'].includes(dest.settlementType)&&dest.owner&&dest.owner!==side&&dest.owner!=='neutral'||dest.siege&&dest.siege!=='none')return fail('Select a legally accessible neighbouring retreat region.');
   const e=relocate(defenders,to);if(e)return fail(e);
  }
  const capture=ending&&attackers.length&&(!defenders.length||outcome==='retreat');

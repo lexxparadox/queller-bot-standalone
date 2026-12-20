@@ -15,7 +15,7 @@ const atWar=(s,N)=>Number(s.politicalStatus?.[N]?.position)===3;
 const partial=s=>(s.dice||[]).some(d=>!d.used&&!d.discarded&&n(d.armyMovesUsed)>0);
 function validDie(d,s,mode='normal'){
  if(!d||d.used||d.discarded||d.specialNotChosen||n(d.armyMovesUsed)>0||d.committedAction||partial(s)||s.phase!=='shadow-actions')return false;
- if(d.kind==='ruler'&&mode==='chieftain')return !String(d.symbol).startsWith('Eye');
+ if(d.kind==='ruler'&&mode==='chieftain')return s.expansions?.includes('kings')&&!String(d.symbol).startsWith('Eye');
  if(d.kind==='faction'&&d.symbol==='Wild Faction')return mode!=='chieftain'&&s.expansions?.includes('warriors')&&!(s.dice||[]).some(x=>x.kind!=='faction'&&validDie(x,s,mode));
  if(!['standard','ruler','lesser-balrog','lesser-gothmog'].includes(d.kind))return false;
  if(d.kind==='ruler'&&!s.expansions?.includes('kings'))return false;
@@ -131,6 +131,7 @@ function execute(s,plan,newId){
    for(const N of ['Elves','Dwarves']){const p=next.politicalStatus[N];if(p)p.position=Math.min(p.status==='active'?3:2,n(p.position)+1);}
    if(plan.bonus){if(!['regular','elite'].includes(plan.bonus))return fail('Select a Regular or Elite for Moria.');const p=placement(next,'Moria',plan.bonus,{bonus:true});if(!p.ok)return p;add(p);}
   }
+  const group=next.armies.filter(a=>a.side==='shadow'&&a.region===region&&n(a.units?.regular)+n(a.units?.elite)>0);if(group.length===1){const a=group[0],name=plan.mode==='balrog'?'Balrog':'Gothmog';a.attachedCharacters=[...new Set([...(a.attachedCharacters||[]),name])];next.lords[plan.mode].attachedTo=a.id;delete a.valueData;armyId=a.id;}
   summary=plan.mode==='balrog'?'Balrog enters Moria (inactive); Elves and Dwarves advance'+(plan.bonus?'; '+plan.bonus+' recruited in Moria':''):'Gothmog enters Minas Morgul';
  }else if(plan.mode==='minion'){
   const m=baseMinions(s).find(m=>m.name===plan.name&&m.regions.includes(plan.region));if(!m)return fail('Minion entry prerequisites no longer met.');

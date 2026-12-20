@@ -593,7 +593,7 @@
     const fail=reason=>({ok:false,reason});
     if(priorMoves&&!movedIds.length)return fail('Previous movement identity is unavailable; end this Army action.');
     if(movedIds.includes(army.id)||occupants.some(a=>movedIds.includes(a.id)))return fail('An army involved in the first movement cannot move or merge again using this die.');
-    if(occupants.some(a=>a.side!==army.side))return fail('Enemy army present: resolve an attack instead.');
+    if(occupants.some(a=>a.side!==army.side&&num(a.units?.regular)+num(a.units?.elite)>0))return fail('Enemy army present: resolve an attack instead.');
     if([fromSiege,toSiege].some(s=>s&&s!=='none'))return fail('Siege movement requires manual resolution; no die spent.');
     if(occupants.length>1)return fail('Multiple friendly army records: reconcile the region before moving.');
     const count=u=>num(u?.regular)+num(u?.elite);
@@ -629,7 +629,7 @@
       if(!split&&(keys.some(k=>moving[k]!==orig[k])||movingChars.length!==attached.length))return fail('Use a proper army split or move all figures together.');
       if(split&&nations(a).length>1)return fail('Mixed-nationality split: reconcile national composition manually first.');
       if(mode==='character'&&!(moving.leadership>0||moving.captainsOfWest>0||movingChars.length>0))return fail('A Character die requires a leader or companion with the moving army.');
-      const occupants=work.filter(x=>x.id!==a.id&&x.region===plan.to);
+      const occupants=work.filter(x=>x.id!==a.id&&x.region===plan.to&&(x.side===a.side||count(x.units)>0));
       const check=validateArmyArrival({army:a,occupants,movingUnits:moving,fromSiege:regionStatus[a.region]?.siege,toSiege:dest.siege,movedIds,priorMoves:results.length});
       if(!check.ok)return fail(check.reason);
       const to=plan.to,from=a.region,merge=occupants[0]||null;
