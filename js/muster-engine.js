@@ -91,7 +91,7 @@ function baseMinions(s){
 function lordsEligible(s,name){
  if(!s.expansions?.includes('lords')||s.lords?.[name]?.status!=='not-in-play')return false;
  if(name==='balrog')return true;
- if(name==='gothmog')return atWar(s,'Sauron')&&!s.regionStatus?.['Minas Morgul']?.conquered&&s.regionStatus?.['Minas Morgul']?.owner!=='free-peoples'&&(!s.extraDice?.witchKing||s.characters?.['Witch-king']?.variant==='chief');
+ if(name==='gothmog')return atWar(s,'Sauron')&&!s.regionStatus?.['Minas Morgul']?.conquered&&s.regionStatus?.['Minas Morgul']?.owner!=='free-peoples'&&(!(s.characters?.['Witch-king']?.status==='in-play'||(!s.characters?.['Witch-king']?.status||s.characters['Witch-king'].status==='not-recorded')&&s.extraDice?.witchKing)||s.characters?.['Witch-king']?.variant==='chief');
  return false;
 }
 function voiceOptions(s){
